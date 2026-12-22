@@ -1,8 +1,10 @@
 # Check soil flow
 
-Status: proposed. This document decides the flow. It does not change the app.
+Status: accepted and built in the web app. The wait times are still guesses to test in the [field trial](web-field-trial.md).
 
 ## Problem
+
+This describes the app before the change.
 
 "Check soil" tells people to do something and then gives them nowhere to put the answer. On the web app the label is not tappable. The only action nearby is Mark watered, which is wrong when the soil is still damp.
 
@@ -22,11 +24,11 @@ The label appears for three reasons. One clears only after a watering is logged,
 |---|---|---|
 | A. Explain how to check soil | Smallest change | Still a dead end. The same label is there tomorrow |
 | B. Ask "Did you water it?" | Reuses Mark watered | Skips the check, and pushes people to water damp soil |
-| **C. Ask how the soil feels, then act on the answer (recommended)** | Every answer leads somewhere, and the label changes | Stores one new value for each plant |
+| **C. Ask how the soil feels, then act on the answer (chosen)** | Every answer leads somewhere, and the label changes | Stores one new value for each plant |
 
-## Recommended flow
+## Flow
 
-Tapping Check soil on the plant page opens a panel in place. It asks "How does the soil feel?" and says to push a finger in up to the first knuckle, about an inch.
+Tapping Check soil on the plant page, or "Check the soil first" under Water today, opens a panel in place. It asks "How does the soil feel?" and says to push a finger in up to the first knuckle, about an inch.
 
 ```mermaid
 flowchart TD
@@ -64,7 +66,7 @@ The dates above are for a species with a 10-day interval. Every answer can be un
    | 14 days | 4 | 7 |
    | None | 3 | 5 |
 
-2. **Precedence.** A soil check made after the latest watering replaces the schedule's status. A newer watering replaces the check. A past watering dated before the check does not.
+2. **Precedence.** A soil check made after the latest watering replaces the schedule's status. A newer watering removes the check. A past watering logged by date removes it if the date is the day of the check or later, because its time of day is unknown. An earlier date does not.
 3. **When a wait ends,** show Check soil again, even past the full interval. The last thing we know is that the soil was not dry.
 4. **A check is not a watering.** It adds no drop to the week and no entry to the watering list, and never changes the species interval.
 5. **Weather does not change a wait.** Keep the first version predictable.
@@ -73,7 +75,7 @@ The dates above are for a species with a 10-day interval. Every answer can be un
 
 ## Data and code
 
-Store one optional value on each web plant record, `soilCheck: { feel: 'dry' | 'damp' | 'wet', at: number }`. Only the latest check is kept. Existing records without it work as they do now, so no migration is needed. It works offline and needs no sign-in.
+Store one optional value on each web plant record, `soilCheck?: { feel: 'dry' | 'damp' | 'wet', at: number }`. Only the latest check is kept. Existing records without it work as they do now, so no migration is needed. It works offline and needs no sign-in.
 
 Put the rule in one pure function that the garden list and plant page both use. Leave the shared watering engine unchanged, so the native app keeps its behavior. Native can adopt the flow later if the trial supports it.
 
@@ -82,20 +84,20 @@ In the garden list the label stays a label, because the whole row already opens 
 ## Acceptance checks for the build
 
 - Each answer gives the label and message above, and undo restores the previous status.
-- Mark watered clears an earlier check. A backdated watering before the check does not.
-- A double tap on "I watered it" saves one watering.
+- Mark watered clears an earlier check. A backdated watering from an earlier day does not.
+- A double tap on "I watered it" saves one watering. A double tap on Dry saves none.
 - Boundaries hold one millisecond before and at the end of a wait, and across daylight saving and timezone changes.
 - Checks survive a reload and work offline. A failed save says so and keeps the previous status.
 - The garden list and plant page always agree.
 - The label is a real button of at least 44 px that reports whether it is open. The result is announced to screen readers.
 
-## Decisions needed
+## Decisions
 
-| Question | Recommendation |
+| Question | Decision |
 |---|---|
 | Are dry, damp and wet the right three answers? | Yes. Each one leads to a different action |
 | Should Dry log a watering straight away? | No. Ask first, because dry soil is not the same as a watered plant |
-| Should Water today offer the same check? | Yes, as a small "Check the soil first" link. Damp soil on the due day has the same dead end. Add it in the build if agreed |
+| Should Water today offer the same check? | Yes, as a small "Check the soil first" link |
 | Should repeated answers adjust a plant's schedule? | Not yet. Collect trial results first |
 
 ## Out of scope

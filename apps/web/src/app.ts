@@ -1,4 +1,5 @@
 import {
+  activeSoilCheck,
   baseDays,
   canonical,
   catalog,
@@ -6,12 +7,14 @@ import {
   pastTime,
   readGarden,
   savePlant,
+  saveSoilCheck,
   status,
   usesWeather,
   water,
   wateringDay,
   week,
   type Plant,
+  type SoilFeel,
 } from './garden';
 import { mountPhotos } from './photos';
 import { gardenLabel, getWeather, mountWeather, refreshWeather, weatherNote } from './weather';
@@ -84,19 +87,57 @@ function photo(plant: Plant) {
   downloads.push(url);
   return '<img alt="" src="' + url + '">';
 }
-function care(plant: Plant) {
+function care(plant: Plant, tappable = false) {
   const state = status(plant, getWeather());
   const [path, label] = signs[state];
+  const button = tappable && state === 'check_soil';
   return (
-    '<span class="chip ' +
+    (button ? '<button type="button" aria-controls="soil"' : '<span') +
+    ' class="chip ' +
     state +
     '"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="' +
     path +
     '"/></svg>' +
     label +
-    '</span>'
+    (button ? '<span class="more" aria-hidden="true">›</span></button>' : '</span>')
   );
 }
+function soilAdvice({ feel, at, until }: NonNullable<ReturnType<typeof activeSoilCheck>>) {
+  const found = 'You found ' + feel + ' soil on ' + dateLabel(new Date(at)) + '. ';
+  if (until === null) return found + 'Water it, then mark it watered.';
+  const drain = feel === 'wet' ? ' If it’s still wet then, make sure the pot drains.' : '';
+  if (Date.now() >= until)
+    return found + 'Check it again.' + drain.replace(' then', '');
+  const recheck = new Date(until);
+  const when = localDay(recheck) === localDay(new Date()) ? 'later today' : 'on ' + dateLabel(recheck);
+  return found + 'Don’t water yet. Check again ' + when + '.' + drain;
+}
+const soilQuestion =
+  '<h2 tabindex="-1">How does the soil feel?</h2>' +
+  '<p>Push a finger in up to the first knuckle, about an inch.</p>' +
+  [
+    ['dry', 'Dry', 'Crumbly, nothing sticks to your finger'],
+    ['damp', 'Damp', 'Cool, and a little sticks'],
+    ['wet', 'Wet', 'Muddy, or water comes up'],
+  ]
+    .map(
+      ([feel, title, hint]) =>
+        '<button type="button" class="answer" data-feel="' +
+        feel +
+        '"><strong>' +
+        title +
+        '</strong><small>' +
+        hint +
+        '</small></button>',
+    )
+    .join('') +
+  '<details><summary>I’m not sure</summary><p>Push a dry wooden stick to the bottom of the pot and wait a minute. If it comes out clean, the soil is dry. If soil sticks to it, wait and check again later.</p></details>' +
+  '<p class="error" role="alert"></p>';
+const soilDry =
+  '<h2 tabindex="-1">Time to water</h2><p>Water until it drains, then tap below.</p>' +
+  '<button type="button" class="primary" data-act="watered">I watered it</button>' +
+  '<button type="button" class="answer" data-act="later">I’ll do it later</button>' +
+  '<p class="error" role="alert"></p>';
 function last(plant: Plant) {
   const time = plant.waterings.at(-1);
   if (time == null) return 'No watering recorded';
@@ -296,7 +337,10 @@ function detail(initial: Plant) {
     ' · ' +
     (p.indoor ? 'Indoors' : 'Outdoors') +
     '</p>' +
-    '<div id="verdict"></div><p id="advice"></p><button id="location" class="plain" hidden>Garden weather</button></div></section>' +
+    '<div id="verdict" tabindex="-1"></div><div id="soil" hidden></div><p id="advice" role="status"></p>' +
+    '<button id="soilFirst" class="plain" hidden>Check the soil first</button>' +
+    '<button id="undoSoil" class="plain" hidden>Undo soil check</button>' +
+    '<button id="location" class="plain" hidden>Garden weather</button></div></section>' +
     '<section class="ledger"><h2>Watering history</h2><p id="last"></p><div id="week"></div>' +
     '<button class="primary" id="water">Mark watered</button>' +
     '<details id="past"><summary>Log a past watering</summary>' +
@@ -321,10 +365,88 @@ function detail(initial: Plant) {
     day.value = day.max = localDay(yesterday);
     el('feedback').textContent = '';
   };
+  const verdict = el('verdict');
+  const soil = el('soil');
+  let panel: 'closed' | 'question' | 'dry' = 'closed';
+  let savingSoil = false;
+  let previousCheck: Plant['soilCheck'];
+  let shown = '';
+  function showSoil(next: typeof panel) {
+    if (next === panel) return;
+    panel = next;
+    soil.hidden = next === 'closed';
+    soil.innerHTML = next === 'question' ? soilQuestion : next === 'dry' ? soilDry : '';
+    verdict.querySelector('button')?.setAttribute('aria-expanded', String(next !== 'closed'));
+    if (next === 'closed') verdict.focus({ preventScroll: true });
+    else soil.querySelector('h2')!.focus({ preventScroll: true });
+    if (next !== 'dry') return;
+    // These buttons replace the answers. Keep a double tap on Dry from logging a watering.
+    const buttons = soil.querySelectorAll('button');
+    buttons.forEach((b) => (b.disabled = true));
+    setTimeout(() => buttons.forEach((b) => (b.disabled = false)), 500);
+  }
+  async function changeSoil(check: Plant['soilCheck']) {
+    if (savingSoil) return;
+    savingSoil = true;
+    try {
+      const saved = await saveSoilCheck(p.id, check);
+      if (!soil.isConnected) return;
+      p = saved;
+      showSoil(check && check.feel === 'dry' && panel !== 'closed' ? 'dry' : 'closed');
+      renderCare();
+    } catch {
+      if (!soil.isConnected) return;
+      const message = 'Couldn’t save this change. Check storage and try again.';
+      const error = soil.querySelector('.error');
+      if (error) error.textContent = message;
+      else el('advice').textContent = message;
+    } finally {
+      savingSoil = false;
+    }
+  }
+  verdict.onclick = (event) => {
+    if ((event.target as Element).closest('button')) showSoil(panel === 'closed' ? 'question' : 'closed');
+  };
+  el('soilFirst').onclick = () => {
+    showSoil(panel === 'closed' ? 'question' : 'closed');
+    renderCare();
+  };
+  el('undoSoil').onclick = async () => {
+    const undone = p.soilCheck;
+    showSoil('closed');
+    await changeSoil(previousCheck);
+    if (p.soilCheck !== undone) previousCheck = undefined;
+  };
+  soil.onclick = async (event) => {
+    const { feel, act } = (event.target as Element).closest<HTMLElement>('button')?.dataset ?? {};
+    if (feel) {
+      const before = p.soilCheck;
+      await changeSoil({ feel: feel as SoilFeel, at: Date.now() });
+      if (p.soilCheck !== before) previousCheck = before;
+    } else if (act === 'later') showSoil('closed');
+    else if (act === 'watered' && !(await logWatering())) {
+      const error = soil.querySelector('.error');
+      if (error) error.textContent = 'Couldn’t log this watering. Check storage and try again.';
+    }
+  };
   renderCare = () => {
-    el('verdict').innerHTML = care(p);
+    const state = status(p, getWeather());
+    const check = activeSoilCheck(p);
+    // A refresh runs every minute. Leave unchanged parts alone to keep focus in place.
+    const chip = care(p, true);
+    if (chip !== shown) {
+      verdict.innerHTML = shown = chip;
+      verdict.querySelector('button')?.setAttribute('aria-expanded', String(panel !== 'closed'));
+    }
+    // Outside Check soil the label is not a button, so this one opens and closes the question.
+    const asking = panel === 'question';
+    el('soilFirst').hidden = asking ? state === 'check_soil' : state !== 'water' || !!check;
+    el('soilFirst').textContent = asking ? 'Close soil check' : 'Check the soil first';
+    el('undoSoil').hidden = !check || state === 'check_soil';
     el('location').hidden = !usesWeather(p);
-    el('advice').textContent = p.interval
+    const advice = check
+      ? soilAdvice(check)
+      : p.interval
       ? 'Fixed schedule every ' + p.interval + (p.interval === 1 ? ' day.' : ' days.')
       : baseDays(p)
         ? 'Base interval of ' +
@@ -332,6 +454,7 @@ function detail(initial: Plant) {
           ' days. ' +
           (usesWeather(p) ? weatherNote() : 'Check the soil before watering.')
         : 'No preset schedule for this species. Check the soil before watering.';
+    if (el('advice').textContent !== advice) el('advice').textContent = advice;
     el('last').textContent = last(p);
     el('week').innerHTML = week(p.waterings, new Date(), p.dateOnly)
       .map(
@@ -369,15 +492,15 @@ function detail(initial: Plant) {
     void logWatering(day.value);
   };
   async function logWatering(date?: string) {
-    if (button.disabled) return;
+    if (button.disabled) return true;
     if (date !== undefined && pastTime(date) === null) {
       el('feedback').textContent = 'Choose a date before today.';
-      return;
+      return false;
     }
     button.disabled = saveDay.disabled = day.disabled = true;
     try {
       const { plant, added } = await water(p.id, date);
-      if (!button.isConnected) return;
+      if (!button.isConnected) return true;
       el('feedback').textContent = date
         ? (added ? 'Watering saved for ' : 'Already logged for ') + dateLabel(new Date(date + 'T12:00:00')) + '.'
         : added ? 'Watering saved.' : 'Already logged just now.';
@@ -386,10 +509,13 @@ function detail(initial: Plant) {
         el<HTMLDetailsElement>('events').open = true;
       }
       p = plant;
+      showSoil('closed');
       renderCare();
+      return true;
     } catch {
       if (button.isConnected)
         el('feedback').textContent = 'Couldn’t log this watering. Check storage and try again.';
+      return false;
     } finally {
       button.disabled = saveDay.disabled = day.disabled = false;
     }

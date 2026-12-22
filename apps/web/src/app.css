@@ -272,6 +272,53 @@ small {
 .check_soil {
   --tone: var(--tan);
 }
+button.chip {
+  padding-inline: 0.8rem;
+  border-width: 1.5px;
+}
+.more {
+  font-size: 1.15rem;
+  font-weight: 400;
+}
+.chip[aria-expanded='true'] .more {
+  transform: rotate(90deg);
+}
+#verdict,
+#soil h2 {
+  outline: none;
+}
+#soil {
+  display: grid;
+  gap: 0.65rem;
+  margin-bottom: 0.85rem;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+#soil h2 {
+  font: 600 1.3rem/1.25 var(--serif);
+}
+#soil p {
+  font-size: 0.93rem;
+}
+.answer {
+  display: grid;
+  gap: 0.1rem;
+  align-content: center;
+  padding: 0.6rem 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  text-align: left;
+}
+[data-act='later'] {
+  justify-content: center;
+}
+.detail .plain {
+  margin-right: 1.25rem;
+}
+.error:empty {
+  display: none;
+}
 #install {
   margin-top: 0.75rem;
 }
