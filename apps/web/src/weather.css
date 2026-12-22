@@ -65,3 +65,10 @@
 .gw-actions small {
   grid-column: 1 / -1;
 }
+.gw-choices:not([hidden]) {
+  display: grid;
+  gap: 0.5rem;
+}
+.gw-choices button {
+  overflow-wrap: anywhere;
+}

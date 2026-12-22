@@ -21,7 +21,7 @@ on each start and disables inference. Hosted requests reject all passwords
 with the reserved `local-only-` prefix. The local launcher uses Wrangler's
 experimental required secrets setting to limit environment bindings.
 The shell and API both require authentication. A POST to a vision endpoint
-returns 503 locally. Weather and ZIP lookup can still use external services,
+returns 503 locally. Weather and place search can still use external services,
 so use synthetic locations. Run the tests for mocked success and error paths.
 
 ## Service boundaries
