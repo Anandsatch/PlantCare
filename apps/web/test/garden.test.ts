@@ -1,5 +1,15 @@
 import { expect, test } from 'bun:test';
-import { status, baseDays, record, recordPast, pastTime, week, type Plant } from '../src/garden';
+import {
+  activeSoilCheck,
+  baseDays,
+  pastTime,
+  record,
+  recordPast,
+  status,
+  week,
+  type Plant,
+  type SoilFeel,
+} from '../src/garden';
 
 const plant: Plant = {
   id: 'a',
@@ -82,4 +92,64 @@ test('a watering logged by date keeps its day after the phone changes time zones
   const today = new Date(2026, 11, 18, 9);
   const days = week([time], today, { [time]: '2026-12-16' }).filter((d) => d.watered);
   expect(days.map((d) => d.date.getDate())).toEqual([16]);
+});
+
+const checked = (feel: SoilFeel, at: number, more: Partial<Plant> = {}): Plant => ({
+  ...plant,
+  ...more,
+  soilCheck: { feel, at },
+});
+test('damp and wet soil wait for a share of the interval, to the millisecond', () => {
+  for (const [species, damp, wet] of [
+    ['peace_lily', 2, 3],
+    ['monstera_deliciosa', 2, 4],
+    ['pothos', 3, 5],
+    ['snake_plant', 4, 7],
+    ['species_unknown', 3, 5],
+  ] as const)
+    for (const [feel, days] of [
+      ['damp', damp],
+      ['wet', wet],
+    ] as const) {
+      const at = 40 * day;
+      const p = checked(feel, at, { species });
+      expect(activeSoilCheck(p, at)?.until).toBe(at + days * day);
+      expect(status(p, null, at)).toBe('skip');
+      expect(status(p, null, at + days * day - 1)).toBe('skip');
+      // Past the full interval, but the soil was not dry when last seen.
+      expect(status(p, null, at + days * day)).toBe('check_soil');
+    }
+});
+test('dry soil means water until a watering is logged, whatever the forecast', () => {
+  const rain = { precipitation_sum_mm: 9, temperature_max_c: 20 };
+  const p = checked('dry', day);
+  expect(status(p, { daily: [rain, rain] }, day)).toBe('water');
+  expect(status(p, null, 90 * day)).toBe('water');
+  const watered = record(p, 2 * day);
+  expect(watered.soilCheck).toBeUndefined();
+  expect(status(watered, null, 2 * day)).toBe('skip');
+});
+test('a soil check adds no watering and a repeated tap still clears it', () => {
+  const p = checked('dry', 1000);
+  expect(p.waterings).toEqual(plant.waterings);
+  const again = record(p, 2000);
+  expect(again.waterings).toEqual([0]);
+  expect(again.soilCheck).toBeUndefined();
+});
+test('a past watering clears a check from that day or earlier, but not a later check', () => {
+  const today = new Date(2026, 2, 10, 9);
+  const at = +new Date(2026, 2, 8, 15);
+  const p = checked('dry', at);
+  // Logged by date, so stored as noon, although it followed the 3 pm check.
+  expect(recordPast(p, '2026-03-08', today).soilCheck).toBeUndefined();
+  expect(recordPast(p, '2026-03-09', today).soilCheck).toBeUndefined();
+  expect(recordPast(p, '2026-03-07', today).soilCheck).toEqual({ feel: 'dry', at });
+});
+test('soil waits use elapsed time across DST and time zones, and ignore future checks', () => {
+  const at = Date.parse('2026-03-07T12:00:00-05:00');
+  const p = checked('damp', at, { species: 'monstera_deliciosa' });
+  expect(status(p, null, Date.parse('2026-03-09T12:59:59-04:00'))).toBe('skip');
+  expect(status(p, null, Date.parse('2026-03-09T13:00:00-04:00'))).toBe('check_soil');
+  expect(status(p, null, Date.parse('2026-03-10T02:00:00+09:00'))).toBe('check_soil');
+  expect(activeSoilCheck(p, at - 1)).toBeNull();
 });

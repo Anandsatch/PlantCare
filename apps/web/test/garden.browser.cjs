@@ -98,8 +98,95 @@ async function run() {
     await page.getByText('Skip for now').click();
     await page.locator('#save').click();
     await page.locator('#verdict').getByText('Check soil').waitFor();
-    await page.locator('#water').dblclick();
-    await page.locator('#verdict').getByText('Skip').waitFor();
+    const chip = page.locator('#verdict');
+    const soil = page.locator('#soil');
+    const answer = (name) => soil.getByRole('button', { name });
+    // Read the only saved plant, after an optional change to it.
+    const saved = (change = {}) =>
+      page.evaluate(
+        (change) =>
+          new Promise((resolve) => {
+            const open = indexedDB.open('plantcare-web', 1);
+            open.onsuccess = () => {
+              const store = open.result.transaction('plants', 'readwrite').objectStore('plants');
+              store.getAll().onsuccess = (event) => {
+                const plant = { ...event.target.result[0], ...change };
+                store.put(plant).onsuccess = () => {
+                  open.result.close();
+                  resolve(plant);
+                };
+              };
+            };
+          }),
+        change,
+      );
+    const ask = chip.getByRole('button', { name: 'Check soil' });
+    assert.ok((await ask.boundingBox()).height >= 44);
+    assert.equal(await ask.getAttribute('aria-expanded'), 'false');
+    await ask.click();
+    assert.equal(await ask.getAttribute('aria-expanded'), 'true');
+    await soil.getByText('I’m not sure').click();
+    await soil.getByText(/wooden stick/).waitFor();
+    await take(page, 'soil');
+    await answer(/^Damp/).click();
+    await chip.getByText('Skip').waitFor();
+    await page.getByText(/You found damp soil on .*Check again on/).waitFor();
+    assert.equal(await soil.isVisible(), false);
+    await take(page, 'soil-damp');
+    await page.reload();
+    await chip.getByText('Skip').waitFor();
+    await page.locator('.back').click();
+    await page.locator('.row .chip.skip').waitFor();
+    await page.locator('.row').click();
+    await page.getByText('Undo soil check').click();
+    await ask.click();
+    await answer(/^Wet/).click();
+    await page.getByText(/You found wet soil.*make sure the pot drains/).waitFor();
+    await page.getByText('Undo soil check').click();
+    await ask.click();
+    // The second tap must not reach "I watered it", which takes the same place.
+    await answer(/^Dry/).dblclick();
+    await soil.getByText('Time to water').waitFor();
+    await take(page, 'soil-dry');
+    await answer('I’ll do it later').click();
+    await chip.getByText('Water today').waitFor();
+    assert.deepEqual((await saved()).waterings, []);
+    await page.getByText('Undo soil check').click();
+    await ask.click();
+    // A failed save keeps the question open and the label unchanged.
+    await page.evaluate(() => {
+      window.realPut = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function () {
+        this.transaction.abort();
+      };
+    });
+    await answer(/^Dry/).click();
+    await soil.getByText(/Couldn’t save this change/).waitFor();
+    await ask.waitFor();
+    await page.evaluate(() => {
+      IDBObjectStore.prototype.put = window.realPut;
+    });
+    await answer(/^Dry/).click();
+    await answer('I watered it').dblclick();
+    await chip.getByText('Skip').waitFor();
+    assert.equal((await saved()).waterings.length, 1);
+    assert.equal((await saved()).soilCheck, undefined);
+    await page.locator('#water').click();
+    await page.getByText('Already logged just now.').waitFor();
+    // A plant that is due offers the same check, and it can be closed without an answer.
+    const { waterings } = await saved();
+    await saved({ waterings: [Date.now() - 11 * 86400000] });
+    await page.reload();
+    await chip.getByText('Water today').waitFor();
+    await take(page, 'due');
+    await page.getByText('Check the soil first').click();
+    await page.getByText('Close soil check').click();
+    assert.equal(await soil.isVisible(), false);
+    await page.getByText('Check the soil first').click();
+    await answer(/^Damp/).click();
+    await chip.getByText('Skip').waitFor();
+    await saved({ waterings, soilCheck: undefined });
+    await page.reload();
     assert.equal(await page.locator('#history li').count(), 1);
     await take(page, 'detail');
     await page.locator('.back').click();
