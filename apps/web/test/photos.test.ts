@@ -60,6 +60,34 @@ describe('Photo results', () => {
     expect(interpretPhoto('diagnose', { ok: false, kind: 'rejected_off_topic' }).steps).toBeUndefined();
   });
 
+  test('accepts slugs that are not strict snake_case', () => {
+    for (const slug of ['monstera-deliciosa', 'Monstera_deliciosa', ' Monstera deliciosa '])
+      expect(interpretPhoto('identify', success({ ...species, species_slug: slug })).species?.slug).toBe(
+        'monstera_deliciosa',
+      );
+    expect(
+      interpretPhoto('identify', success({ ...species, species_slug: 'Not a plant' })).species,
+    ).toBeUndefined();
+  });
+
+  test('keeps a diagnosis when a step has symbols, line breaks or one unusable entry', () => {
+    const steps = ['Keep humidity >50%.', 'Repot.\nTrim roots.', null, 'x'.repeat(501)];
+    expect(interpretPhoto('diagnose', success({ ...health, fix_steps: steps })).steps).toEqual([
+      'Keep humidity >50%.',
+      'Repot. Trim roots.',
+    ]);
+  });
+
+  test('reports healthy variants as healthy, never as a possible cause', () => {
+    for (const slug of ['Healthy', 'healthy_plant', 'no_disease', 'no visible issues', 'none'])
+      expect(interpretPhoto('diagnose', success({ ...health, disease_slug: slug })).heading).toContain(
+        'No obvious',
+      );
+    expect(
+      interpretPhoto('diagnose', success({ ...health, disease_slug: 'no_drainage' })).heading,
+    ).toContain('Possible cause');
+  });
+
   test('rejects invalid or untrusted result fields', () => {
     for (const data of [
       { species_slug: '__proto__' },
@@ -72,7 +100,7 @@ describe('Photo results', () => {
       { source: null },
     ])
       expect(() => interpretPhoto('identify', success({ ...species, ...data }))).toThrow();
-    for (const steps of [[{}], ['<script>'], [null], 'invalid', Array(9).fill('step')]) {
+    for (const steps of [[{}], [null], ['\u202e'], 'invalid', Array(9).fill('step')]) {
       expect(() => interpretPhoto('diagnose', success({ ...health, fix_steps: steps }))).toThrow();
     }
     for (const body of [null, {}, { ok: true, kind: 'queued' }, success(species)]) {
@@ -104,7 +132,7 @@ describe('Photo requests', () => {
 
   test('no retries or raw service errors on denied access, quota, network, timeout and malformed responses', async () => {
     const responses: [() => Promise<Response>, RegExp][] = [
-      [async () => new Response('hidden', { status: 401 }), /sign in/],
+      [async () => new Response('hidden', { status: 401 }), /Sign in to check this plant/],
       [async () => new Response('hidden', { status: 429 }), /limit/],
       [async () => new Response('hidden', { status: 503 }), /unavailable/],
       [async () => Response.json({ message: 'quota_unavailable' }, { status: 503 }), /limit/],
@@ -127,6 +155,19 @@ describe('Photo requests', () => {
         analyzePhoto('diagnose', image, new AbortController().signal, request),
       ).rejects.toThrow(message);
       expect(calls).toBe(1);
+    }
+  });
+
+  test('only expired access offers a sign-in', async () => {
+    for (const [status, signIn] of [
+      [401, true],
+      [403, false],
+      [503, false],
+    ] as const) {
+      const request = (async () => new Response('', { status })) as unknown as typeof fetch;
+      await expect(
+        analyzePhoto('identify', image, new AbortController().signal, request),
+      ).rejects.toMatchObject({ signIn });
     }
   });
 

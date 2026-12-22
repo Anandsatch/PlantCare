@@ -12,6 +12,7 @@ type Forecast = {
 type Day = WateringEngineWeather['daily'][number] & { date: string };
 const GARDEN_KEY = 'plantcare.garden-location.v1';
 const HOUR = 3_600_000;
+const MINUTE = 60_000;
 
 function approximate(lat: number, lon: number, label?: string): Garden {
   if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
@@ -67,6 +68,29 @@ export function validForecast(value: unknown, now: number): value is Forecast {
 
 let snapshot: { key: string; fetched: number; data: Forecast } | undefined;
 let pending: { key: string; controller: AbortController; task: Promise<void> } | undefined;
+// Every request counts against a daily limit, so wait longer after each failure.
+let failure: { key: string; count: number; retryAt: number; signIn: boolean } | undefined;
+
+class LookupError extends Error {
+  constructor(
+    readonly status: number,
+    readonly retryMs: number,
+  ) {
+    super('Lookup unavailable');
+  }
+}
+
+function failed(key: string, error?: unknown) {
+  const count = (failure?.key === key ? failure.count : 0) + 1;
+  const wait = Math.min(30 * MINUTE, MINUTE * 2 ** (count - 1));
+  const lookup = error instanceof LookupError ? error : undefined;
+  failure = {
+    key,
+    count,
+    retryAt: Date.now() + Math.max(wait, lookup?.retryMs ?? 0),
+    signIn: lookup?.status === 401,
+  };
+}
 
 export function getWeather(): WateringEngineWeather | null {
   const now = Date.now();
@@ -91,40 +115,41 @@ async function request(url: string, controller: AbortController, external = fals
       referrerPolicy: 'no-referrer',
       signal: controller.signal,
     });
-    if (!response.ok) throw new Error('Lookup unavailable');
+    if (!response.ok)
+      throw new LookupError(response.status, (Number(response.headers.get('Retry-After')) || 0) * 1000);
     return await response.json();
   } finally {
     clearTimeout(timer);
   }
 }
 
-export async function refreshWeather(): Promise<void> {
+/** `force` is for an explicit tap. Background refreshes respect the wait after a failure. */
+export async function refreshWeather(force = false): Promise<void> {
   const garden = saved();
   const key = JSON.stringify(garden);
   if (!garden || navigator.onLine === false) {
     pending?.controller.abort();
-    pending = snapshot = undefined;
+    pending = snapshot = failure = undefined;
     return;
   }
   if (getWeather()) return;
   if (pending?.key === key) return pending.task;
+  if (!force && failure?.key === key && Date.now() < failure.retryAt) return;
   snapshot = undefined;
   pending?.controller.abort();
   const controller = new AbortController();
   const task = request('/api/weather?lat=' + garden.lat + '&lon=' + garden.lon, controller)
     .then((body) => {
       const fetched = Date.now();
-      if (
-        pending?.controller === controller &&
-        key === JSON.stringify(saved()) &&
-        body?.ok === true &&
-        validForecast(body.data, fetched)
-      ) {
+      if (pending?.controller !== controller || key !== JSON.stringify(saved())) return;
+      if (body?.ok === true && validForecast(body.data, fetched)) {
         snapshot = { key, data: body.data, fetched };
-      }
+        failure = undefined;
+      } else failed(key);
     })
-    .catch(() => {
-      /* Use unadjusted intervals on network and provider failures. */
+    .catch((error) => {
+      // Use unadjusted intervals on network and provider failures.
+      if (pending?.controller === controller) failed(key, error);
     })
     .finally(() => {
       if (pending?.controller === controller) pending = undefined;
@@ -133,12 +158,20 @@ export async function refreshWeather(): Promise<void> {
   return task;
 }
 
+function needsSignIn() {
+  return !!failure?.signIn && failure.key === JSON.stringify(saved());
+}
+
 export function weatherNote(): string {
   if (!gardenLabel()) return 'Set a garden location to include local weather.';
   if (navigator.onLine === false) return 'Offline. Using the usual schedule without weather.';
   const weather = getWeather();
-  if (!weather)
-    return pending ? 'Checking the forecast…' : 'Forecast unavailable. Using the usual schedule.';
+  if (!weather) {
+    if (pending) return 'Checking the forecast…';
+    return needsSignIn()
+      ? 'Sign in to load the forecast. Using the usual schedule.'
+      : 'Forecast unavailable. Using the usual schedule.';
+  }
   const [today, tomorrow] = weather.daily;
   const wet = today.precipitation_sum_mm + tomorrow.precipitation_sum_mm > PRECIPITATION_THRESHOLD_MM;
   const hot = Math.max(today.temperature_max_c, tomorrow.temperature_max_c) > HEAT_THRESHOLD_C;
@@ -229,7 +262,14 @@ export function mountWeather(host: HTMLElement, onChange: () => void, onSkip?: (
       title.textContent = garden.label;
       note.textContent = weatherNote();
       if (!getWeather() && !pending && navigator.onLine !== false) {
-        button('Retry forecast', () => update(), true);
+        if (needsSignIn()) {
+          const link = document.createElement('a');
+          link.href = '/signin';
+          link.className = 'plain';
+          link.textContent = 'Sign in';
+          actions.append(link);
+        }
+        button('Retry forecast', () => update(true), true);
       }
       button('Change location', () => {
         editing = true;
@@ -298,8 +338,8 @@ export function mountWeather(host: HTMLElement, onChange: () => void, onSkip?: (
     }
   }
 
-  function update() {
-    const task = refreshWeather();
+  function update(force = false) {
+    const task = refreshWeather(force);
     onChange();
     render();
     void task.then(() => {

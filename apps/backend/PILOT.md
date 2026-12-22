@@ -32,6 +32,8 @@ so use synthetic locations. Run the tests for mocked success and error paths.
   It protects network requests. Previously cached UI and device storage may
   remain available offline after password rotation. Use a trusted device.
 - The Worker accepts GET `/health` and GET `/api/weather?lat=…&lon=…`.
+  GET `/signin` prompts for credentials and returns to the app. The offline
+  shell uses it because its cached pages cannot trigger a sign-in.
   POST `/api/identify` and POST `/api/diagnose` require `X-Device-Id`
   (8–128 characters) and a multipart `image` file. The device ID has no
   authority over access or limits. The maximum envelope is 9 MiB, the file

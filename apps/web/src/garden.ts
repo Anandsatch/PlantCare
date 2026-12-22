@@ -24,6 +24,12 @@ const aliases = new Map(
     spider_plant: 'chlorophytum_comosum',
     fiddle_leaf_fig: 'ficus_lyrata',
     chinese_money_plant: 'pilea_peperomioides',
+    // Names a model may return: current taxonomy, bare genus and common variants.
+    dracaena_trifasciata: 'sansevieria_trifasciata',
+    sansevieria: 'sansevieria_trifasciata',
+    spathiphyllum: 'spathiphyllum_wallisii',
+    monstera: 'monstera_deliciosa',
+    golden_pothos: 'epipremnum_aureum',
   }),
 );
 export const catalog = SPECIES_CATALOG;
@@ -49,12 +55,17 @@ export function status(p: Plant, weather: WateringEngineWeather | null, nowMs = 
   });
 }
 
-export function week(waterings: number[], today = new Date()) {
+// A watering logged by date keeps that date, even if the phone changes time zones.
+export function wateringDay(time: number, dateOnly?: Plant['dateOnly']) {
+  return dateOnly?.[time] ?? localDay(new Date(time));
+}
+
+export function week(waterings: number[], today = new Date(), dateOnly?: Plant['dateOnly']) {
   const dot = (today.getDay() + 6) % 7;
-  const days = new Set(waterings.map((t) => new Date(t).toDateString()));
+  const days = new Set(waterings.map((t) => wateringDay(t, dateOnly)));
   return Array.from({ length: 7 }, (_, i) => {
     const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - dot + i, 12);
-    return { date, today: i === dot, watered: days.has(date.toDateString()) };
+    return { date, today: i === dot, watered: days.has(localDay(date)) };
   });
 }
 
@@ -103,7 +114,7 @@ export function pastTime(day: string, today = new Date()) {
 
 export function recordPast(p: Plant, day: string, today = new Date()): Plant {
   const time = pastTime(day, today);
-  if (time == null || p.waterings.some((t) => (p.dateOnly?.[t] ?? localDay(new Date(t))) === day))
+  if (time == null || p.waterings.some((t) => wateringDay(t, p.dateOnly) === day))
     return p;
   return {
     ...p,
@@ -122,9 +133,9 @@ export const savePlant = (plant: Plant) =>
     store.add(plant);
   });
 export function record(p: Plant, time: number): Plant {
-  const last = p.waterings.at(-1);
-  if (last != null && time - last < 60_000) return p;
-  return { ...p, waterings: [...p.waterings, time] };
+  // An entry dated in the future (the phone clock was wrong) must not block new ones.
+  if (p.waterings.some((t) => time >= t && time - t < 60_000)) return p;
+  return { ...p, waterings: [...p.waterings, time].sort((a, b) => a - b) };
 }
 export const water = (id: string, day?: string) =>
   transaction<{ plant: Plant; added: boolean }>('readwrite', (store, done) => {

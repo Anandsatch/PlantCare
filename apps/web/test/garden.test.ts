@@ -15,6 +15,8 @@ const day = 86400000;
 test('picker names use the watering table', () => {
   expect(baseDays(plant)).toBe(10);
   expect(baseDays({ ...plant, species: 'snake_plant' })).toBe(14);
+  expect(baseDays({ ...plant, species: 'dracaena_trifasciata' })).toBe(14);
+  expect(baseDays({ ...plant, species: 'spathiphyllum' })).toBe(5);
   expect(status({ ...plant, species: 'species_unknown' }, null, 20 * day)).toBe('check_soil');
   expect(status({ ...plant, waterings: [] }, null, 20 * day)).toBe('check_soil');
 });
@@ -40,6 +42,12 @@ test('rain and heat adjust outdoor care only', () => {
 test('rapid waterings cannot create an extra entry', () => {
   expect(record(plant, 1000)).toBe(plant);
   expect(record(plant, day).waterings).toEqual([0, day]);
+});
+test('a future-dated entry does not block new waterings', () => {
+  const p = { ...plant, waterings: [5 * day] };
+  const saved = record(p, 2 * day);
+  expect(saved.waterings).toEqual([2 * day, 5 * day]);
+  expect(record(saved, 2 * day + 1000)).toBe(saved);
 });
 test('ledger uses local days on either side of midnight and Monday boundary', () => {
   const t = new Date(2026, 11, 8, 0, 5);
@@ -67,4 +75,11 @@ test('logging a missed watering updates care even without an earlier history', (
   const latest = recordPast(first, '2026-03-09', today);
   expect(status(latest, null, +today)).toBe('skip');
   expect(week(latest.waterings, today)[0].watered).toBe(true);
+});
+test('a watering logged by date keeps its day after the phone changes time zones', () => {
+  // Noon on 16 December in Sydney is still 15 December in New York.
+  const time = Date.parse('2026-12-16T12:00:00+11:00');
+  const today = new Date(2026, 11, 18, 9);
+  const days = week([time], today, { [time]: '2026-12-16' }).filter((d) => d.watered);
+  expect(days.map((d) => d.date.getDate())).toEqual([16]);
 });

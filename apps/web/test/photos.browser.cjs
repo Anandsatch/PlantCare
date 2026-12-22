@@ -169,12 +169,16 @@ async function run() {
     assert.equal(await species.inputValue(), 'pothos');
     await button(widget, 'Remove').click();
     assert.equal(await species.inputValue(), '');
-    for (const picker of ['input[capture]', 'input[type=file]:not([capture])']) {
-      await widget.locator(picker).setInputFiles(photo);
-      await first.waitForFunction(() => document.querySelector('#species').value === 'pothos');
-      await first.getByText(/Usually every 10 days/).waitFor();
-      await species.selectOption('snake_plant');
-    }
+    await widget.locator('input[capture]').setInputFiles(photo);
+    await first.waitForFunction(() => document.querySelector('#species').value === 'pothos');
+    await first.getByText(/Usually every 10 days/).waitFor();
+    // A new photo offers its match but never replaces a manual choice.
+    await species.selectOption('snake_plant');
+    await widget.locator('input[type=file]:not([capture])').setInputFiles(photo);
+    await button(widget, 'Use this species').waitFor();
+    assert.equal(await species.inputValue(), 'snake_plant');
+    await button(widget, 'Use this species').click();
+    assert.equal(await species.inputValue(), 'pothos');
     await first.locator('#species').selectOption('monstera_deliciosa');
     await button(first, 'Save plant').click();
     await first.waitForURL(/#\/plant\/[a-z0-9-]+$/i);

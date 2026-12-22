@@ -4,6 +4,7 @@ import type { Env } from './env';
 import { callPilotVision } from './llm/openrouter';
 import { SYSTEM_PROMPT_DIAGNOSE, SYSTEM_PROMPT_IDENTIFY } from './llm/prompts';
 import { parseDiagnose, parseIdentify } from './llm/router';
+import { safeJsonParse } from './llm/safe-json';
 import { parseImageUpload } from './routes/_imageUpload';
 import { weatherRoute } from './routes/weather';
 
@@ -40,6 +41,15 @@ function authorize(req: Request, password: string | undefined): Response | null 
   return null;
 }
 
+// Some free models answer 0.92 instead of 92. The shared parsers would round
+// that to 1, and the pilot has no paid retry to recover. A bare 1 stays 1%.
+function scaleConfidence(content: string): string {
+  const parsed = safeJsonParse<Record<string, unknown>>(content);
+  const confidence = parsed?.confidence;
+  if (typeof confidence !== 'number' || confidence <= 0 || confidence >= 1) return content;
+  return JSON.stringify({ ...parsed, confidence: confidence * 100 });
+}
+
 app.use('*', async (c, next) => {
   const denied = authorize(c.req.raw, c.env.PILOT_PASSWORD);
   if (denied) c.res = denied;
@@ -63,6 +73,9 @@ app.use('*', async (c, next) => {
   );
 });
 
+// The service worker answers `/` from its cache, so it cannot prompt for
+// credentials. This uncached path runs the check above, then returns to the app.
+app.get('/signin', (c) => c.redirect('/'));
 app.get('/health', (c) => c.json({ ok: true, service: 'plantcare-web' }));
 
 app.use('/api/*', async (c, next) => {
@@ -120,7 +133,8 @@ app.post(
       if (result.status === 429 || result.status === 402) return c.json(error('quota_unavailable'), 503);
       return c.json(error('upstream_unavailable'), 502);
     }
-    const data = identify ? parseIdentify(result.content) : parseDiagnose(result.content);
+    const content = scaleConfidence(result.content);
+    const data = identify ? parseIdentify(content) : parseDiagnose(content);
     if (!data) return c.json(error('invalid_response'), 502);
     if (result.model && /^[\w./:-]{1,160}$/.test(result.model)) c.header('X-Vision-Model', result.model);
     return c.json({

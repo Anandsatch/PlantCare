@@ -6,6 +6,8 @@ type Options = {
   onPreparing?: (busy: boolean) => void;
   onPhoto?: (blob: Blob | null) => void;
   onSpecies?: (slug: string, label: string) => void;
+  /** True while the user has their own species choice. A match is then offered, not applied. */
+  hasManualSpecies?: () => boolean;
   onClose: () => void;
 };
 
@@ -21,7 +23,11 @@ const unreadable = 'Couldn’t open this photo. Try another photo or choose a JP
 const unavailable = 'Photo analysis is unavailable. Try again later.';
 const unclear = 'Try a closer photo in even light, with the plant in focus.';
 
-class PhotoError extends Error {}
+class PhotoError extends Error {
+  constructor(message: string, readonly signIn = false) {
+    super(message);
+  }
+}
 
 /** Preserve aspect ratio. Reject empty or unusually large decodes before drawing. */
 export function photoSize(width: number, height: number) {
@@ -75,6 +81,32 @@ function validText(value: unknown, limit: number): value is string {
   );
 }
 
+// Free models drift from strict snake_case: "Monstera deliciosa", "monstera-deliciosa".
+function normalizeSlug(value: unknown) {
+  return typeof value === 'string'
+    ? value
+        .trim()
+        .toLowerCase()
+        .replace(/[\s\-.,'’"()×]+/g, '_')
+        .replace(/_+$/, '')
+    : '';
+}
+const HEALTHY =
+  /^(healthy(_(plant|leaf|leaves))?|no_(visible_|apparent_|obvious_)?(disease|issue|problem)s?(_detected|_found)?|none)$/;
+
+// Steps render as text, so symbols such as ">50%" are safe. Drop only unusable entries.
+function readSteps(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > 8) throw new PhotoError(unavailable);
+  const steps = value
+    .filter((step): step is string => typeof step === 'string')
+    .map((step) => step.replace(/\s+/g, ' ').trim())
+    .filter(
+      (step) => step && step.length <= 500 && !/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/.test(step),
+    );
+  if (value.length && !steps.length) throw new PhotoError(unavailable);
+  return steps;
+}
+
 // Validate the specific fields we consume before showing any model output.
 export function interpretPhoto(mode: Mode, wire: unknown): Finding {
   const response = wire as ApiResult<IdentifyResponse | DiagnoseResponse>;
@@ -91,16 +123,16 @@ export function interpretPhoto(mode: Mode, wire: unknown): Finding {
     confidence > 100
   )
     throw new PhotoError(unavailable);
-  const slug =
+  const slug = normalizeSlug(
     mode === 'identify'
       ? (data as IdentifyResponse).species_slug
-      : (data as DiagnoseResponse).disease_slug;
+      : (data as DiagnoseResponse).disease_slug,
+  );
   const label =
     mode === 'identify'
       ? (data as IdentifyResponse).species_label
       : (data as DiagnoseResponse).disease_label;
-  if (typeof slug !== 'string' || !/^[a-z0-9][a-z0-9_]{0,79}$/.test(slug))
-    throw new PhotoError(unavailable);
+  if (!/^[a-z0-9][a-z0-9_]{0,79}$/.test(slug)) throw new PhotoError(unavailable);
   if (
     /^(unknown|species_unknown|no_plant|not_a_plant|non_plant|not_plant|unidentified)$/.test(slug) ||
     confidence < 30
@@ -123,16 +155,13 @@ export function interpretPhoto(mode: Mode, wire: unknown): Finding {
   }
   // Suppress treatment suggestions for uncertain or healthy subjects.
   if (confidence < 70) return { heading: 'The signs are unclear', detail: score + ' · ' + unclear };
-  if (slug === 'healthy') {
+  if (HEALTHY.test(slug)) {
     return {
       heading: 'No obvious problems',
       detail: score + ' · Keep an eye on new growth and the undersides of leaves.',
     };
   }
-  const steps = (data as DiagnoseResponse).fix_steps;
-  if (!Array.isArray(steps) || steps.length > 8 || !steps.every((step) => validText(step, 500))) {
-    throw new PhotoError(unavailable);
-  }
+  const steps = readSteps((data as DiagnoseResponse).fix_steps);
   return {
     heading: 'Possible cause · ' + label,
     detail: score + ' · Confirm the signs before treating.',
@@ -142,9 +171,9 @@ export function interpretPhoto(mode: Mode, wire: unknown): Finding {
   };
 }
 
-function serviceError(status: number) {
-  if (status === 401 || status === 403)
-    return 'Access expired. Reopen the app and sign in to try again.';
+function serviceError(status: number, mode: Mode) {
+  if (status === 401)
+    return mode === 'identify' ? 'Sign in to identify this plant.' : 'Sign in to check this plant.';
   if (status === 429 || status === 402) return 'Photo limit reached. Try again later.';
   if (status === 504 || status === 408) return 'The check timed out. Tap to try again.';
   if ([400, 413, 415].includes(status)) return unreadable;
@@ -180,12 +209,15 @@ export async function analyzePhoto(
     if (!response.ok) {
       // The pilot maps provider quota failures to 503. Never surface provider text.
       const error = response.status === 503 ? await response.json().catch(() => null) : null;
-      throw new PhotoError(serviceError(error?.message === 'quota_unavailable' ? 429 : response.status));
+      throw new PhotoError(
+        serviceError(error?.message === 'quota_unavailable' ? 429 : response.status, mode),
+        response.status === 401,
+      );
     }
     return interpretPhoto(mode, await response.json());
   } catch (error) {
     if (signal.aborted) throw error;
-    if (controller.signal.aborted) throw new PhotoError(serviceError(504));
+    if (controller.signal.aborted) throw new PhotoError(serviceError(504, mode));
     if (error instanceof PhotoError) throw error;
     if (error instanceof SyntaxError) throw new PhotoError(unavailable);
     throw new PhotoError('Couldn’t reach the photo service. Check your connection and try again.');
@@ -199,6 +231,14 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string) {
   const node = document.createElement(tag);
   if (text) node.textContent = text;
   return node;
+}
+
+/** The cached shell never triggers a browser sign-in. This path always reaches the server. */
+function signInLink() {
+  const link = element('a', 'Sign in');
+  link.href = '/signin';
+  link.className = 'plain';
+  return link;
 }
 
 function button(label: string, action: () => void) {
@@ -361,7 +401,7 @@ export function mountPhotos(host: HTMLElement, options: Options) {
         feedback.append(list);
       }
       const match = finding.species;
-      if (identify && match && options.onSpecies && !finding.tentative) {
+      if (identify && match && options.onSpecies && !finding.tentative && !options.hasManualSpecies?.()) {
         options.onSpecies(match.slug, match.label);
       } else if (identify && match && options.onSpecies) {
         const use = button('Use this species', () => {
@@ -375,6 +415,13 @@ export function mountPhotos(host: HTMLElement, options: Options) {
     } catch (error) {
       if (!controller.signal.aborted) {
         feedback.textContent = error instanceof PhotoError ? error.message : unavailable;
+        if (error instanceof PhotoError && error.signIn) {
+          if (identify)
+            feedback.append(
+              element('p', 'Signing in reloads the app. Save this plant first to keep what you entered.'),
+            );
+          feedback.append(signInLink());
+        }
       }
     } finally {
       if (pending === controller) {

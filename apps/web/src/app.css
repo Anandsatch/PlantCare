@@ -272,6 +272,9 @@ small {
 .check_soil {
   --tone: var(--tan);
 }
+#install {
+  margin-top: 0.75rem;
+}
 #photos {
   margin: 1.3rem 0;
 }

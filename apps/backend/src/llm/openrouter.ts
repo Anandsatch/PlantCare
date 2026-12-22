@@ -80,7 +80,9 @@ async function callOpenRouter(
       body: JSON.stringify({
         model,
         ...(model === 'openrouter/free' && {
-          max_tokens: 800,
+          // Reasoning counts against max_tokens and can leave the answer empty.
+          max_tokens: 2000,
+          reasoning: { enabled: false },
           provider: {
             allow_fallbacks: false,
             max_price: { prompt: 0, completion: 0, image: 0, request: 0 },

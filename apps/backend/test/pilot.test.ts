@@ -99,6 +99,29 @@ describe('Private web pilot', () => {
     expect(await (await request('/health')).json()).toMatchObject({ ok: true });
   });
 
+  it('challenges on the sign-in path, then returns to the app', async () => {
+    const { request, asset } = fixtures();
+    const denied = await request('/signin', {});
+    expect(denied.status).toBe(401);
+    expect(denied.headers.get('WWW-Authenticate')).toContain('Basic');
+    const res = await request('/signin');
+    expect(res.status).toBe(302);
+    expect(res.headers.get('Location')).toBe('/');
+    expect(asset).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [0.92, 92],
+    [1, 1],
+    [87, 87],
+  ])('reads a model confidence of %s as %s percent', async (given, expected) => {
+    const { request } = fixtures();
+    const content = JSON.stringify({ species_slug: 'pothos', confidence: given });
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ choices: [{ message: { content } }] }));
+    const res = await request('/api/identify', imageHeaders);
+    expect(await res.json()).toMatchObject({ data: { confidence: expected } });
+  });
+
   it('excludes cross-origin calls and native-only endpoints', async () => {
     const { request, reserve } = fixtures();
     expect(
@@ -137,6 +160,7 @@ describe('Private web pilot', () => {
     const body = JSON.parse(String(upstream.mock.calls[0][1]?.body));
     expect(body).toMatchObject({
       model: 'openrouter/free',
+      reasoning: { enabled: false },
       provider: {
         allow_fallbacks: false,
         max_price: { prompt: 0, completion: 0, image: 0, request: 0 },

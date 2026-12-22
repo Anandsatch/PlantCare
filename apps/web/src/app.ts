@@ -9,6 +9,7 @@ import {
   status,
   usesWeather,
   water,
+  wateringDay,
   week,
   type Plant,
 } from './garden';
@@ -99,9 +100,9 @@ function care(plant: Plant) {
 function last(plant: Plant) {
   const time = plant.waterings.at(-1);
   if (time == null) return 'No watering recorded';
-  const date = new Date(time);
+  const day = wateringDay(time, plant.dateOnly);
   return (
-    'Last watered ' + (date.toDateString() === new Date().toDateString() ? 'today' : dateLabel(date))
+    'Last watered ' + (day === localDay(new Date()) ? 'today' : dateLabel(new Date(day + 'T12:00:00')))
   );
 }
 function home() {
@@ -149,11 +150,19 @@ function home() {
     });
   renderCare();
 }
+// Only a Home Screen app is exempt from Safari's storage clean-up.
+const installed = () =>
+  matchMedia('(display-mode: standalone)').matches ||
+  (navigator as Navigator & { standalone?: boolean }).standalone === true;
 function add() {
   document.title = 'Add a plant · PlantCare';
   app.innerHTML =
     back() +
-    '<h1>Add a plant</h1><div id="photos"></div>' +
+    '<h1>Add a plant</h1>' +
+    (installed()
+      ? ''
+      : '<p id="install">Add PlantCare to your Home Screen before you save plants. A browser tab can erase your garden, and plants don’t move to the installed app.</p>') +
+    '<div id="photos"></div>' +
     '<form id="create"><label>Plant name<input id="name" placeholder="e.g. Fernanda" required maxlength="64" autocomplete="off"></label>' +
     '<label>Species<select id="species" required><option value="">Choose a species</option><option value="@photo">Autodetect from photo</option></select></label>' +
     '<fieldset><legend>Where does it grow?</legend><label><input type="radio" name="place" value="inside" checked> Indoors</label>' +
@@ -169,6 +178,7 @@ function add() {
   let selectedPhoto: Blob | null = null;
   let selection = '';
   let autoFilled = false;
+  let manualSpecies = false;
   let saving = false;
   let preparing = false;
   for (const item of catalog) species.add(new Option(item.label, item.slug));
@@ -218,15 +228,17 @@ function add() {
         renderCare();
       }
     },
+    hasManualSpecies: () => manualSpecies,
     onSpecies: (slug, label) => {
       if (saving) return;
       const match =
         catalog.find((item) => item.slug === slug) ||
-        catalog.find((item) => canonical(item.slug) === slug);
+        catalog.find((item) => canonical(item.slug) === canonical(slug));
       if (!match && !Array.from(species.options).some((o) => o.value === slug))
         species.add(new Option(label, slug));
       species.value = selection = match?.slug ?? slug;
       autoFilled = true;
+      manualSpecies = false;
       renderCare();
     },
   });
@@ -234,11 +246,13 @@ function add() {
   species.onchange = () => {
     if (species.value === '@photo') {
       species.value = selection;
+      manualSpecies = false;
       photos.autodetect();
       return;
     }
     selection = species.value;
     autoFilled = false;
+    manualSpecies = !!selection;
     photos.keepManualSelection();
     renderCare();
   };
@@ -257,6 +271,8 @@ function add() {
       // WebKit can reject Blob values in private IndexedDB. Store only the sanitized bytes.
       p.photo = selectedPhoto ? await selectedPhoto.arrayBuffer() : null;
       await savePlant(p);
+      // Best effort. The browser may decline, and the plant is already saved.
+      void navigator.storage?.persist?.().catch(() => false);
       if (form.isConnected) location.replace('#/plant/' + p.id);
     } catch {
       if (!form.isConnected) return;
@@ -317,7 +333,7 @@ function detail(initial: Plant) {
           (usesWeather(p) ? weatherNote() : 'Check the soil before watering.')
         : 'No preset schedule for this species. Check the soil before watering.';
     el('last').textContent = last(p);
-    el('week').innerHTML = week(p.waterings)
+    el('week').innerHTML = week(p.waterings, new Date(), p.dateOnly)
       .map(
         (d) =>
           '<div class="' +
@@ -416,6 +432,7 @@ async function route() {
       else home();
     }
   } catch {
+    if (seq !== loadId) return;
     app.innerHTML =
       '<h1>Garden unavailable</h1><p>Check that site storage is enabled, then try again.</p><button class="primary" id="retry">Try again</button>';
     el('retry').onclick = route;

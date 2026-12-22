@@ -217,3 +217,46 @@ test('a forecast expires after an hour even while the page is left open', async 
     Date.now = clock;
   }
 });
+
+test('failed forecasts wait longer each time, honor Retry-After and allow a manual retry', async () => {
+  const clock = Date.now;
+  let now = Date.parse('2026-05-01T13:00:00Z');
+  let calls = 0;
+  let reply = () => new Response('', { status: 502 });
+  try {
+    Date.now = () => now;
+    stored = testGarden;
+    globalThis.fetch = (async () => {
+      calls++;
+      return reply();
+    }) as unknown as typeof fetch;
+    // A page left open for four hours refreshes every minute.
+    for (let minute = 0; minute < 240; minute++) {
+      await refreshWeather();
+      now += 60_000;
+    }
+    expect(calls).toBeLessThan(15);
+
+    await refreshWeather(true);
+    reply = () => new Response('', { status: 429, headers: { 'Retry-After': '7200' } });
+    await refreshWeather(true);
+    const limited = calls;
+    now += 7_199_000;
+    await refreshWeather();
+    expect(calls).toBe(limited);
+    now += 1000;
+    reply = () => Response.json({ ok: true, data: fixture(4, 20, now) });
+    await refreshWeather();
+    expect(calls).toBe(limited + 1);
+    expect(weatherNote()).toMatch(/Rain/);
+  } finally {
+    Date.now = clock;
+  }
+});
+
+test('expired access asks for a sign-in instead of blaming the forecast', async () => {
+  stored = testGarden;
+  globalThis.fetch = (async () => new Response('', { status: 401 })) as unknown as typeof fetch;
+  await refreshWeather();
+  expect(weatherNote()).toMatch(/Sign in/);
+});
