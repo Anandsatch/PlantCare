@@ -68,7 +68,7 @@ app.use('*', async (c, next) => {
       "form-action 'self'",
       "style-src 'self' 'unsafe-inline'",
       "img-src 'self' blob: data:",
-      "connect-src 'self' https://api.zippopotam.us",
+      "connect-src 'self' https://api.zippopotam.us https://geocoding-api.open-meteo.com",
     ].join('; '),
   );
 });

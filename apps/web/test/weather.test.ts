@@ -3,6 +3,7 @@ import {
   getWeather,
   weatherNote,
   gardenLabel,
+  lookupPlaces,
   lookupZip,
   refreshWeather,
   validForecast,
@@ -84,6 +85,124 @@ test('ZIP keeps leading zeros, drops credentials and returns only approximate co
   await expect(lookupZip('00abc', control)).rejects.toThrow();
   expect(calls).toBe(1);
   expect(gardenLabel()).toBeNull();
+});
+
+const town = (name: string, admin1: string, country_code = 'US', more = {}) => ({
+  name,
+  admin1,
+  country_code,
+  country: country_code === 'US' ? 'United States' : 'Elsewhere',
+  feature_code: 'PPL',
+  latitude: 10.12345,
+  longitude: -15.42123,
+  ...more,
+});
+const isZipService = (url: string) => new URL(url).hostname === 'api.zippopotam.us';
+const labels = async (text: string) =>
+  (await lookupPlaces(text, new AbortController())).map((area) => area.label);
+
+test('a town search lists each matching town and leaves out parks and airports', async () => {
+  stub((url, options) => {
+    const { hostname, searchParams } = new URL(url);
+    expect(hostname).toBe('geocoding-api.open-meteo.com');
+    expect(searchParams.get('name')).toBe('Portland');
+    expect(options.credentials).toBe('omit');
+    expect(options.referrerPolicy).toBe('no-referrer');
+    return {
+      results: [
+        town('Portland', 'Oregon'),
+        town('Portland', 'Oregon', 'US', { feature_code: 'AIRP' }),
+        town('Portland', 'Oregon', 'US', { feature_code: 'PPLX' }),
+        town('Portland', 'Kansas', 'US', { feature_code: 'PPLH' }),
+        town('Portland', 'Maine'),
+        town('Portland', 'England', 'GB', { country: 'United Kingdom' }),
+        town('Portland', 'Portland', 'XX', { country: undefined }),
+        { name: 'Broken' },
+        null,
+      ],
+    };
+  });
+  const areas = await lookupPlaces('  Portland ', new AbortController());
+  expect(areas[0]).toEqual({ lat: 10.12, lon: -15.42, label: 'Portland, Oregon' });
+  expect(areas.map((a) => a.label)).toEqual([
+    'Portland, Oregon',
+    'Portland, Maine',
+    'Portland, England, United Kingdom',
+    'Portland',
+  ]);
+});
+
+test('a state narrows the search to that town, and namesakes show their county', async () => {
+  const results = [
+    town('Springfield', 'Pennsylvania', 'US', { admin2: 'Delaware' }),
+    town('Elverson', 'Pennsylvania', 'US', { admin2: 'Chester' }),
+    town('Springfield', 'Pennsylvania', 'US', { admin2: 'Bradford' }),
+    town('Springfield', 'Pennsylvania', 'US', { admin2: 'Bradford' }),
+  ];
+  stub(() => ({ results }));
+  expect(await labels('springfield, PA')).toEqual([
+    'Springfield, Pennsylvania (Delaware)',
+    'Springfield, Pennsylvania (Bradford)',
+  ]);
+  // Keep near matches when no name is the same.
+  expect(await labels('Springfeld, PA')).toHaveLength(3);
+  stub(() => ({ results: [town('Hollywood', 'California', 'US', { feature_code: 'PPLX' })] }));
+  expect(await labels('Hollywood, CA')).toEqual(['Hollywood, California']);
+  stub(() => ({ results: Array.from({ length: 9 }, (_, i) => town('Salem', 'State ' + i)) }));
+  expect(await labels('Salem')).toHaveLength(6);
+});
+
+test('a US ZIP uses one service, and other codes fall back with US places first', async () => {
+  const hosts: string[] = [];
+  stub((url) => {
+    hosts.push(new URL(url).hostname);
+    return {
+      'country abbreviation': 'US',
+      'post code': '00501',
+      places: [{ latitude: '1', longitude: '2', 'place name': 'Sample', 'state abbreviation': 'NY' }],
+    };
+  });
+  expect(await labels('00501')).toEqual(['Sample, NY 00501']);
+  expect(await labels('00501-1234')).toEqual(['Sample, NY 00501']);
+  expect(hosts).toEqual(['api.zippopotam.us', 'api.zippopotam.us']);
+
+  globalThis.fetch = (async (url: string) =>
+    isZipService(url)
+      ? new Response('{}', { status: 404 })
+      : Response.json({ results: [town('Paris', 'Paris', 'FR'), town('Addison', 'Texas')] })) as typeof fetch;
+  expect(await labels('75001')).toEqual(['Addison, Texas', 'Paris, Elsewhere']);
+});
+
+test('no match is an empty list, while an outage is an error', async () => {
+  stub(() => ({ generationtime_ms: 1 }));
+  expect(await labels('Nowhere')).toEqual([]);
+  globalThis.fetch = (async () => new Response('{}', { status: 503 })) as unknown as typeof fetch;
+  await expect(labels('Portland')).rejects.toThrow();
+  await expect(labels('97205')).rejects.toThrow();
+});
+
+test('a ZIP timeout still tries the backup, but a cancelled search does not', async () => {
+  const hosts: string[] = [];
+  let hang: () => void = () => {};
+  globalThis.fetch = ((url: string, options: RequestInit) => {
+    hosts.push(new URL(url).hostname);
+    if (!isZipService(url)) return Promise.resolve(Response.json({ results: [town('Backup', 'Ohio')] }));
+    return new Promise((_, reject) => {
+      options.signal!.addEventListener('abort', () => reject(new Error('stopped')));
+      hang();
+    });
+  }) as typeof fetch;
+  const originalTimer = globalThis.setTimeout;
+  globalThis.setTimeout = ((run: () => void) => originalTimer(run, 5)) as unknown as typeof setTimeout;
+  try {
+    expect(await labels('97205')).toEqual(['Backup, Ohio']);
+  } finally {
+    globalThis.setTimeout = originalTimer;
+  }
+  const control = new AbortController();
+  hang = () => control.abort();
+  await expect(lookupPlaces('97205', control)).rejects.toThrow();
+  expect(hosts.filter((host) => host !== 'api.zippopotam.us')).toHaveLength(1);
 });
 
 test('stale, malformed and wrong-timezone forecasts are never applied', () => {

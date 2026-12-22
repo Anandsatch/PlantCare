@@ -107,19 +107,25 @@ export function getWeather(): WateringEngineWeather | null {
 }
 
 async function request(url: string, controller: AbortController, external = false) {
-  const timer = setTimeout(() => controller.abort(), 10_000);
+  // A timeout ends this request only, so callers can tell it from a cancelled search.
+  const attempt = new AbortController();
+  const stop = () => attempt.abort();
+  const timer = setTimeout(stop, 10_000);
+  controller.signal.addEventListener('abort', stop);
+  if (controller.signal.aborted) stop();
   try {
     const response = await fetch(url, {
       credentials: external ? 'omit' : 'same-origin',
       cache: 'no-store',
       referrerPolicy: 'no-referrer',
-      signal: controller.signal,
+      signal: attempt.signal,
     });
     if (!response.ok)
       throw new LookupError(response.status, (Number(response.headers.get('Retry-After')) || 0) * 1000);
     return await response.json();
   } finally {
     clearTimeout(timer);
+    controller.signal.removeEventListener('abort', stop);
   }
 }
 
@@ -201,6 +207,85 @@ export async function lookupZip(zip: string, controller: AbortController): Promi
   );
 }
 
+type Place = {
+  name: string;
+  latitude: number;
+  longitude: number;
+  feature_code: string;
+  admin1?: string;
+  admin2?: string;
+  country?: string;
+  country_code?: string;
+};
+const MAX_CHOICES = 6;
+
+function isPlace(value: unknown): value is Place {
+  const place = value as Place;
+  return (
+    typeof place?.name === 'string' &&
+    typeof place.feature_code === 'string' &&
+    Number.isFinite(place.latitude) &&
+    Number.isFinite(place.longitude)
+  );
+}
+
+function plain(text: string): string {
+  return text
+    .normalize('NFD')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu, '');
+}
+
+function placeLabel({ name, admin1, country, country_code }: Place): string {
+  const parts = country_code === 'US' ? [name, admin1] : [name, admin1 === name ? '' : admin1, country];
+  return parts.filter(Boolean).join(', ');
+}
+
+async function searchPlaces(text: string, controller: AbortController): Promise<Place[]> {
+  const query = new URLSearchParams({ name: text, count: '20', language: 'en', format: 'json' });
+  const body = await request('https://geocoding-api.open-meteo.com/v1/search?' + query, controller, true);
+  if (!body || typeof body !== 'object') throw new Error('Invalid place result');
+  const results: unknown[] = Array.isArray(body.results) ? body.results : [];
+  // PPL codes are populated places. Skip parks and airports, and abandoned (H, Q, W) places.
+  const towns = results.filter(isPlace).filter((p) => /^PPL(?![HQW])/.test(p.feature_code));
+  // PPLX is a neighborhood. Offer one only when no town matches.
+  const whole = towns.filter((p) => p.feature_code !== 'PPLX');
+  return whole.length ? whole : towns;
+}
+
+/** Finds areas for a town, city or ZIP code. An empty list means nothing matched. */
+export async function lookupPlaces(input: string, controller: AbortController): Promise<Garden[]> {
+  const text = input.trim();
+  const zip = /^(\d{5})(-\d{4})?$/.exec(text)?.[1];
+  if (zip) {
+    try {
+      return [await lookupZip(zip, controller)];
+    } catch (error) {
+      if (controller.signal.aborted) throw error;
+      // Other countries use five digits too, and the ZIP service can be down.
+    }
+  }
+  let places = await searchPlaces(zip ?? text, controller);
+  if (zip) {
+    const home = (p: Place) => Number(p.country_code === 'US');
+    places.sort((a, b) => home(b) - home(a));
+  } else if (text.includes(',')) {
+    // With a state or country, the service also returns nearby towns with other names.
+    const name = plain(text.split(',')[0]!);
+    const exact = places.filter((p) => plain(p.name) === name);
+    if (exact.length) places = exact;
+  }
+  const labels = places.map(placeLabel);
+  const areas = new Map<string, Garden>();
+  places.forEach((place, i) => {
+    const label = labels[i]!;
+    const repeated = labels.indexOf(label) !== labels.lastIndexOf(label);
+    const full = (repeated && place.admin2 ? label + ' (' + place.admin2 + ')' : label).slice(0, 100);
+    if (!areas.has(full)) areas.set(full, approximate(place.latitude, place.longitude, full));
+  });
+  return [...areas.values()].slice(0, MAX_CHOICES);
+}
+
 function locateOnce(): Promise<Garden> {
   return new Promise((resolve, reject) => {
     navigator.geolocation.getCurrentPosition(
@@ -242,6 +327,7 @@ export function mountWeather(host: HTMLElement, onChange: () => void, onSkip?: (
     const title = panel.querySelector('strong')!;
     const note = panel.querySelector<HTMLElement>('.gw-note')!;
     status.textContent = message;
+    let showChoices: (areas: Garden[]) => void = () => {};
     const button = (text: string, action: () => void, emphasis = false) => {
       const b = document.createElement('button');
       b.type = 'button';
@@ -249,6 +335,7 @@ export function mountWeather(host: HTMLElement, onChange: () => void, onSkip?: (
       b.className = emphasis ? 'gw-main' : 'gw-alt';
       b.onclick = action;
       actions.append(b);
+      return b;
     };
     if (candidate) {
       title.textContent = candidate.label;
@@ -288,52 +375,99 @@ export function mountWeather(host: HTMLElement, onChange: () => void, onSkip?: (
         'We save the approximate area on this device and use it for forecasts. No background tracking.';
       button(
         'Use my location once',
-        () => search(locateOnce, 'Location unavailable. Try your garden’s ZIP code instead.'),
+        () =>
+          search(async () => [await locateOnce()], {
+            failed: 'Location unavailable. Enter your garden’s town or ZIP code instead.',
+          }),
         true,
       );
       const form = document.createElement('form');
       form.innerHTML = `
-        <label>US ZIP code<input type="text" inputmode="numeric" maxlength="5" autocomplete="off" required></label>
+        <label>Town, city or ZIP code<input type="text" maxlength="80" autocomplete="off" required></label>
         <button class="gw-alt" type="submit">Find area</button>
-        <small>ZIP lookup uses Zippopotam.us.</small>`;
+        <small>Place search by Open-Meteo and Zippopotam.us.</small>`;
+      const input = form.querySelector('input')!;
+      input.oninput = () => {
+        lookup?.abort();
+        status.textContent = '';
+        showChoices([]);
+      };
       form.onsubmit = (event) => {
         event.preventDefault();
-        const zip = form.querySelector('input')!.value.trim();
-        if (!/^\d{5}$/.test(zip)) {
-          status.textContent = 'Enter a five-digit US ZIP code.';
+        const text = input.value.trim();
+        if (!text) {
+          status.textContent = 'Enter a town, city or ZIP code.';
           return;
         }
         if (navigator.onLine === false) {
-          status.textContent = 'Connect to the internet to find a ZIP code.';
+          status.textContent = 'Connect to the internet to search for a place.';
           return;
         }
-        void search(
-          (signal) => lookupZip(zip, signal),
-          'Couldn’t find that area. Check the ZIP and your connection.',
-        );
+        void search((signal) => lookupPlaces(text, signal), {
+          failed: 'Couldn’t reach the place search. Check your connection and try again.',
+          none: /\d/.test(text)
+            ? 'No place found for that code. Check it, or enter the town instead.'
+            : 'No place found. Check the spelling. To add a state, use a comma, like Portland, Maine.',
+        });
       };
-      actions.append(form);
-      button(garden ? 'Keep saved area' : 'Skip for now', () => {
+      const choices = document.createElement('div');
+      choices.className = 'gw-choices';
+      choices.setAttribute('role', 'group');
+      choices.setAttribute('aria-label', 'Which one?');
+      choices.hidden = true;
+      actions.append(form, choices);
+      const skip = button(garden ? 'Keep saved area' : 'Skip for now', () => {
         lookup?.abort();
         lookup = undefined;
         editing = !garden;
         if (!garden && onSkip) onSkip();
         else render(garden ? '' : 'Using the usual schedule without weather.');
       });
+      // Skip would read as one more place, so hide it while choices are showing.
+      showChoices = (areas) => {
+        choices.replaceChildren();
+        choices.hidden = !areas.length;
+        skip.hidden = !!areas.length;
+        if (!areas.length) return;
+        const heading = document.createElement('strong');
+        heading.textContent = 'Which one?';
+        const hint = document.createElement('small');
+        hint.textContent = 'Not here? Add the state or country, like Portland, Maine.';
+        const options = areas.map((area) => {
+          const option = document.createElement('button');
+          option.type = 'button';
+          option.className = 'gw-alt';
+          option.textContent = area.label;
+          option.onclick = () => choose(area);
+          return option;
+        });
+        choices.append(heading, ...options, hint);
+        options[0]!.focus();
+      };
     }
 
-    async function search(find: (c: AbortController) => Promise<Garden>, failure: string) {
+    function choose(area: Garden) {
+      candidate = area;
+      render();
+      panel.querySelector('button')?.focus();
+    }
+
+    async function search(
+      find: (c: AbortController) => Promise<Garden[]>,
+      messages: { failed: string; none?: string },
+    ) {
       lookup?.abort();
       const controller = (lookup = new AbortController());
+      showChoices([]);
       status.textContent = 'Finding your garden area…';
       try {
-        const area = await find(controller);
+        const areas = await find(controller);
         if (controller.signal.aborted) return;
-        candidate = area;
-        render();
-        panel.querySelector('button')?.focus();
+        if (areas.length === 1) return choose(areas[0]!);
+        status.textContent = areas.length ? '' : (messages.none ?? messages.failed);
+        showChoices(areas);
       } catch {
-        if (!controller.signal.aborted) status.textContent = failure;
+        if (!controller.signal.aborted) status.textContent = messages.failed;
       }
     }
   }

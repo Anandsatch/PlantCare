@@ -45,9 +45,9 @@ Offer camera and library from the add form. Decode locally, constrain output dim
 
 ## 5. Garden location and forecast
 
-Offer one-time foreground location on a tap or manual US ZIP entry. Explain the purpose before permission. Preserve leading zeroes. Resolve ZIPs through a disclosed lookup service and round the coordinates before sending a weather request. Require confirmation and persist one garden area locally. Never update it automatically when the phone moves. Allow replacement or clearing. Invalidate pending and cached forecasts when the area changes.
+Offer one-time foreground location on a tap or a typed town, city or ZIP code. When several places match, ask which one. Explain the purpose before permission. Preserve leading zeroes. Resolve places through disclosed lookup services and round the coordinates before sending a weather request. Require confirmation and persist one garden area locally. Never update it automatically when the phone moves. Allow replacement or clearing. Invalidate pending and cached forecasts when the area changes.
 
-Fetch /api/weather for the selected area. Verify local forecast dates and freshness. Apply the existing two-day rules only to outdoor plants with a known base interval and no override. Rain over 5 mm adds two days, heat over 30 °C removes one, and the combined result stays within 1–30 days. Explain any adjustment. No location, denied permission, stale forecast, loss of network or a failed response must visibly fall back to the base schedule. Test both threshold boundaries, ZIP errors, denial, clearing, changing location and late responses.
+Fetch /api/weather for the selected area. Verify local forecast dates and freshness. Apply the existing two-day rules only to outdoor plants with a known base interval and no override. Rain over 5 mm adds two days, heat over 30 °C removes one, and the combined result stays within 1–30 days. Explain any adjustment. No location, denied permission, stale forecast, loss of network or a failed response must visibly fall back to the base schedule. Test both threshold boundaries, place search errors, denial, clearing, changing location and late responses.
 
 ## 6. Photo diagnosis
 
