@@ -110,7 +110,7 @@ export async function getWeather(args: GetWeatherArgs): Promise<GetWeatherResult
   //    TTL — KV's expiration is eventually consistent at the edge, so a value
   //    can technically come back after its TTL has elapsed.
   const cached = await readCache(env.WEATHER_CACHE, cacheKey);
-  if (cached && cached.expires_at_ms > now()) {
+  if (cached && cached.expires_at_ms > now() && !dayRolledOver(cached, now())) {
     return {
       kind: 'cache_hit',
       cached: true,
@@ -184,6 +184,17 @@ export async function getWeather(args: GetWeatherArgs): Promise<GetWeatherResult
 }
 
 // --- helpers ---------------------------------------------------------------
+
+// daily[0] is "today" where the plants are. An entry written before local
+// midnight describes yesterday afterwards, even within its one-hour TTL.
+function dayRolledOver(entry: CacheEnvelope, nowMs: number): boolean {
+  try {
+    const day = new Intl.DateTimeFormat('en-CA', { timeZone: entry.timezone });
+    return day.format(entry.expires_at_ms - CACHE_TTL_SECONDS * 1000) !== day.format(nowMs);
+  } catch {
+    return true;
+  }
+}
 
 function isValidCoordinate(lat: number, lon: number): boolean {
   return (

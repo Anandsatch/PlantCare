@@ -106,8 +106,26 @@ describe('buildCacheKey', () => {
 // --- cache hit / miss / expiry ---------------------------------------------
 
 describe('getWeather — cache layer', () => {
+  it('refetches an unexpired entry once the local day has changed', async () => {
+    const payload = meteoResponse();
+    const store = new Map<string, string>();
+    const env = {
+      WEATHER_CACHE: {
+        get: async (key: string) => store.get(key) ?? null,
+        put: async (key: string, value: string) => void store.set(key, value),
+      } as unknown as KVNamespace,
+    };
+    const fetchImpl = vi.fn(async () => Response.json(payload)) as unknown as typeof fetch;
+    const at = (iso: string) =>
+      getWeather({ latitude: 34, longitude: -118, env, fetchImpl, nowMs: () => Date.parse(iso) });
+    expect((await at('2026-05-06T23:30:00-07:00')).kind).toBe('ok');
+    expect((await at('2026-05-06T23:50:00-07:00')).kind).toBe('cache_hit');
+    expect((await at('2026-05-07T00:10:00-07:00')).kind).toBe('ok');
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
   it('returns cached value without firing fetch on a fresh hit', async () => {
-    const now = 1_800_000_000_000;
+    const now = 1_800_000_000_000 + 3 * 60 * 60 * 1000; // 03:00 in Los Angeles
     const cached = {
       v: 1,
       expires_at_ms: now + 30 * 60 * 1000, // 30 minutes from now

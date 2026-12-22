@@ -5,6 +5,7 @@
   "type": "module",
   "main": "src/index.ts",
   "scripts": {
+    "dev:pilot": "bun dev-pilot.ts",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "test": "vitest run",

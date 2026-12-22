@@ -19,7 +19,7 @@ const FREE_TIMEOUT_MS = 12_000;
 const PAID_TIMEOUT_MS = 25_000;
 
 export type CallResult =
-  | { ok: true; content: string; latency_ms: number }
+  | { ok: true; content: string; latency_ms: number; model?: string }
   | {
       ok: false;
       reason: 'timeout' | 'http_error' | 'empty' | 'aborted';
@@ -46,6 +46,12 @@ export function callPaid(args: CallArgs): Promise<CallResult> {
   return callOpenRouter(args, PAID_MODEL, PAID_TIMEOUT_MS);
 }
 
+// Web pilot: a single free, image-capable route. A separate entry point
+// keeps the native app's model selection and escalation semantics intact.
+export function callPilotVision(args: Extract<CallArgs, { kind: 'vision' }>): Promise<CallResult> {
+  return callOpenRouter(args, 'openrouter/free', FREE_TIMEOUT_MS);
+}
+
 async function callOpenRouter(
   args: CallArgs,
   model: string,
@@ -66,12 +72,22 @@ async function callOpenRouter(
   try {
     const res = await fetchImpl(OPENROUTER_URL, {
       method: 'POST',
+      ...(model === 'openrouter/free' && { redirect: 'manual' as const }),
       headers: {
         'Authorization': `Bearer ${args.apiKey}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
         model,
+        ...(model === 'openrouter/free' && {
+          // Reasoning counts against max_tokens and can leave the answer empty.
+          max_tokens: 2000,
+          reasoning: { enabled: false },
+          provider: {
+            allow_fallbacks: false,
+            max_price: { prompt: 0, completion: 0, image: 0, request: 0 },
+          },
+        }),
         messages: [
           { role: 'system', content: args.systemPrompt },
           { role: 'user', content: buildUserContent(args) },
@@ -86,9 +102,12 @@ async function callOpenRouter(
     if (!res.ok) {
       return { ok: false, reason: 'http_error', status: res.status, latency_ms };
     }
-    const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    const json = (await res.json()) as { model?: unknown; choices?: Array<{ message?: { content?: string } }> };
     const content = json.choices?.[0]?.message?.content;
-    if (!content) return { ok: false, reason: 'empty', latency_ms };
+    if (typeof content !== 'string' || !content) return { ok: false, reason: 'empty', latency_ms };
+    if (model === 'openrouter/free' && typeof json.model === 'string') {
+      return { ok: true, content, latency_ms, model: json.model };
+    }
     return { ok: true, content, latency_ms };
   } catch (e) {
     const latency_ms = Date.now() - start;

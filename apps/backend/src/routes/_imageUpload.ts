@@ -23,7 +23,7 @@ export type ParseImageUploadResult =
   | { ok: true; upload: ValidatedImageUpload }
   | { ok: false; response: Response };
 
-export async function parseImageUpload(c: Context<HonoEnv>): Promise<ParseImageUploadResult> {
+export async function parseImageUpload(c: Pick<Context<HonoEnv>, 'req' | 'json'>): Promise<ParseImageUploadResult> {
   const deviceId = c.req.header('X-Device-Id');
   if (!deviceId || deviceId.length < 8 || deviceId.length > 128) {
     return errResponse(c, 400, 'missing_or_invalid_device_id');
@@ -67,7 +67,7 @@ export async function parseImageUpload(c: Context<HonoEnv>): Promise<ParseImageU
 }
 
 function errResponse(
-  c: Context<HonoEnv>,
+  c: Pick<Context<HonoEnv>, 'req' | 'json'>,
   status: 400 | 500,
   message: string,
 ): { ok: false; response: Response } {

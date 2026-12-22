@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#faf6ee" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f1a12" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials" />
+    <link rel="apple-touch-icon" href="/icon-180.png" />
+    <link rel="icon" href="/mark.svg" />
+    <title>PlantCare</title>
+    <link rel="stylesheet" href="/app.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <div class="wrap">
+      <header>
+        <a class="brand" href="#/"><img src="/mark.svg" width="32" height="32" alt="" />PlantCare</a>
+        <button class="weather-button" id="weather">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M7 19a4 4 0 1 1 1-8 5 5 0 0 1 9 1 3.5 3.5 0 1 1 1 7Z" />
+            <path d="M6 9a4 4 0 0 1 7-3M5 4 4 3m5 0V1M4 7H2" /></svg
+          ><span>Garden weather</span>
+        </button>
+      </header>
+      <div id="notice" role="status"></div>
+      <main tabindex="-1" id="app"><noscript>Turn on JavaScript to open your garden.</noscript></main>
+    </div>
+    <dialog aria-labelledby="dialogTitle" id="settings">
+      <div class="bar">
+        <h2 id="dialogTitle">Garden weather</h2>
+        <button class="plain" id="close">Close</button>
+      </div>
+      <div id="weatherBody"></div>
+    </dialog>
+  </body>
+</html>

@@ -1,0 +1,473 @@
+import {
+  baseDays,
+  canonical,
+  catalog,
+  localDay,
+  pastTime,
+  readGarden,
+  savePlant,
+  status,
+  usesWeather,
+  water,
+  wateringDay,
+  week,
+  type Plant,
+} from './garden';
+import { mountPhotos } from './photos';
+import { gardenLabel, getWeather, mountWeather, refreshWeather, weatherNote } from './weather';
+
+const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const app = el('app');
+const settings = el<HTMLDialogElement>('settings');
+const weatherButton = el('weather');
+const drop = 'M12 2C10 6 5 10 5 15a7 7 0 0 0 14 0C19 10 14 6 12 2Z';
+const signs = {
+  water: [drop, 'Water today'],
+  skip: ['M4 20L15 9M6 17C2 7 9 5 21 3 20 13 16 22 6 17Z', 'Skip'],
+  check_soil: [
+    'M3 17h18M4 20h16M8 13V7a2 2 0 0 1 4 0v3-6a2 2 0 0 1 4 0v7l2-2c2-1 4 1 2 3l-2 2H8Z',
+    'Check soil',
+  ],
+};
+const camera =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8Q2 6 4 6H7L9 3H15L17 6H20Q22 6 22 8V18Q22 20 20 20H4Q2 20 2 18Z"/><circle cx="12" cy="13" r="4"/></svg>';
+const dateLabel = (date: Date) => date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+const back = (path = '/', label = 'My garden') =>
+  '<a class="back" href="#' + path + '">← ' + label + '</a>';
+const checkLink = '<a class="check" href="#/check">' + camera + ' Quick plant check <span>›</span></a>';
+const escaped = (value: string) =>
+  value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;');
+let plants: Plant[] = [];
+let cleanup = () => {};
+let cleanupWeather = () => {};
+let downloads: string[] = [];
+let renderCare = () => {};
+let loadId = 0;
+let offlineError = false;
+
+function notice() {
+  el('notice').textContent = !navigator.onLine
+    ? 'Offline. You can still add plants and log watering. Photo checks and forecasts need a connection.'
+    : offlineError
+      ? 'Offline launch unavailable. Reopen while online to try again.'
+      : '';
+}
+function displayWeather() {
+  weatherButton.querySelector('span')!.textContent = gardenLabel() || 'Garden weather';
+  renderCare();
+}
+async function refresh() {
+  notice();
+  const task = refreshWeather();
+  displayWeather();
+  await task;
+  displayWeather();
+}
+function openWeather() {
+  cleanupWeather();
+  cleanupWeather = mountWeather(el('weatherBody'), displayWeather, () => settings.close());
+  settings.showModal();
+}
+weatherButton.onclick = openWeather;
+el('close').onclick = () => settings.close();
+settings.onclose = () => {
+  cleanupWeather();
+  displayWeather();
+};
+function photo(plant: Plant) {
+  if (!plant.photo) return '<img class="specimen" alt="" src="/garden.svg">';
+  const url = URL.createObjectURL(new Blob([plant.photo], { type: 'image/jpeg' }));
+  downloads.push(url);
+  return '<img alt="" src="' + url + '">';
+}
+function care(plant: Plant) {
+  const state = status(plant, getWeather());
+  const [path, label] = signs[state];
+  return (
+    '<span class="chip ' +
+    state +
+    '"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="' +
+    path +
+    '"/></svg>' +
+    label +
+    '</span>'
+  );
+}
+function last(plant: Plant) {
+  const time = plant.waterings.at(-1);
+  if (time == null) return 'No watering recorded';
+  const day = wateringDay(time, plant.dateOnly);
+  return (
+    'Last watered ' + (day === localDay(new Date()) ? 'today' : dateLabel(new Date(day + 'T12:00:00')))
+  );
+}
+function home() {
+  document.title = 'My garden · PlantCare';
+  const heading =
+    '<div class="bar"><h1>My garden</h1>' +
+    (plants.length ? '<a class="primary" href="#/add">＋ Add plant</a>' : '') +
+    '</div>';
+  if (!plants.length) {
+    app.innerHTML =
+      heading +
+      '<div class="welcome"><img src="/garden.svg" alt=""><div><h2>Start with one plant</h2>' +
+      '<p>Give it a name, record a watering and see when to check the soil.</p>' +
+      '<a class="primary" href="#/add">＋ Add a plant</a></div></div>' +
+      checkLink;
+    return;
+  }
+  app.innerHTML =
+    heading +
+    '<div class="plants">' +
+    plants
+      .map(
+        (p, i) =>
+          '<a href="#/plant/' +
+          p.id +
+          '" class="row">' +
+          photo(p) +
+          '<div><h2>' +
+          escaped(p.name) +
+          '</h2><span class="species">' +
+          escaped(p.label) +
+          '</span><small id="last' +
+          i +
+          '"></small></div><div id="care' +
+          i +
+          '"></div></a>',
+      )
+      .join('') +
+    '</div>' +
+    checkLink;
+  renderCare = () =>
+    plants.forEach((p, i) => {
+      el('care' + i).innerHTML = care(p);
+      el('last' + i).textContent = last(p);
+    });
+  renderCare();
+}
+// Only a Home Screen app is exempt from Safari's storage clean-up.
+const installed = () =>
+  matchMedia('(display-mode: standalone)').matches ||
+  (navigator as Navigator & { standalone?: boolean }).standalone === true;
+function add() {
+  document.title = 'Add a plant · PlantCare';
+  app.innerHTML =
+    back() +
+    '<h1>Add a plant</h1>' +
+    (installed()
+      ? ''
+      : '<p id="install">Add PlantCare to your Home Screen before you save plants. A browser tab can erase your garden, and plants don’t move to the installed app.</p>') +
+    '<div id="photos"></div>' +
+    '<form id="create"><label>Plant name<input id="name" placeholder="e.g. Fernanda" required maxlength="64" autocomplete="off"></label>' +
+    '<label>Species<select id="species" required><option value="">Choose a species</option><option value="@photo">Autodetect from photo</option></select></label>' +
+    '<fieldset><legend>Where does it grow?</legend><label><input type="radio" name="place" value="inside" checked> Indoors</label>' +
+    '<label><input type="radio" name="place" id="outside" value="outside"> Outdoors</label></fieldset>' +
+    '<small id="hint" role="status"></small><button id="area" type="button" class="plain" hidden>Set garden location</button>' +
+    '<p id="saveError" role="alert"></p><button class="primary" id="save">Save plant</button>' +
+    '<small>Stored on this device. Clearing site data can erase your garden.</small></form>';
+  const species = el<HTMLSelectElement>('species');
+  const name = el<HTMLInputElement>('name');
+  const outside = el<HTMLInputElement>('outside');
+  const form = el<HTMLFormElement>('create');
+  const save = el<HTMLButtonElement>('save');
+  let selectedPhoto: Blob | null = null;
+  let selection = '';
+  let autoFilled = false;
+  let manualSpecies = false;
+  let saving = false;
+  let preparing = false;
+  for (const item of catalog) species.add(new Option(item.label, item.slug));
+  const record = (): Plant => ({
+    id: '',
+    name: name.value.trim(),
+    species: species.value,
+    label: species.selectedOptions[0].text,
+    indoor: !outside.checked,
+    interval: null,
+    photo: null,
+    waterings: [],
+  });
+  renderCare = () => {
+    const draft = record();
+    const days = baseDays(draft);
+    el('area').hidden = !usesWeather(draft);
+    el('area').textContent = gardenLabel() ? 'Change garden location' : 'Set garden location';
+    el('hint').textContent =
+      !draft.species
+        ? 'PlantCare suggests when to water based on the species.'
+        : !days
+          ? 'No schedule for this species yet. Check the soil before watering.'
+          : 'Usually every ' + days + ' days. ' +
+            (usesWeather(draft) ? weatherNote() : 'Check the soil before watering.');
+  };
+  el('area').onclick = openWeather;
+  form.oninput = (event) => {
+    name.setCustomValidity('');
+    if (event.target !== species) renderCare();
+  };
+  renderCare();
+  const photos = mountPhotos(el('photos'), {
+    mode: 'identify',
+    onClose: () => {
+      location.hash = '/';
+    },
+    onPreparing: (busy) => {
+      preparing = busy;
+      save.disabled = busy || saving;
+    },
+    onPhoto: (blob) => {
+      selectedPhoto = blob;
+      if (autoFilled) {
+        species.value = selection = '';
+        autoFilled = false;
+        renderCare();
+      }
+    },
+    hasManualSpecies: () => manualSpecies,
+    onSpecies: (slug, label) => {
+      if (saving) return;
+      const match =
+        catalog.find((item) => item.slug === slug) ||
+        catalog.find((item) => canonical(item.slug) === canonical(slug));
+      if (!match && !Array.from(species.options).some((o) => o.value === slug))
+        species.add(new Option(label, slug));
+      species.value = selection = match?.slug ?? slug;
+      autoFilled = true;
+      manualSpecies = false;
+      renderCare();
+    },
+  });
+  cleanup = photos.dispose;
+  species.onchange = () => {
+    if (species.value === '@photo') {
+      species.value = selection;
+      manualSpecies = false;
+      photos.autodetect();
+      return;
+    }
+    selection = species.value;
+    autoFilled = false;
+    manualSpecies = !!selection;
+    photos.keepManualSelection();
+    renderCare();
+  };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (saving || preparing || !species.value || species.value === '@photo') return;
+    const p = record();
+    if (!p.name) {
+      name.setCustomValidity('Enter a name for this plant.');
+      name.reportValidity();
+      return;
+    }
+    saving = save.disabled = true;
+    try {
+      p.id = crypto.randomUUID();
+      // WebKit can reject Blob values in private IndexedDB. Store only the sanitized bytes.
+      p.photo = selectedPhoto ? await selectedPhoto.arrayBuffer() : null;
+      await savePlant(p);
+      // Best effort. The browser may decline, and the plant is already saved.
+      void navigator.storage?.persist?.().catch(() => false);
+      if (form.isConnected) location.replace('#/plant/' + p.id);
+    } catch {
+      if (!form.isConnected) return;
+      el('saveError').textContent = 'Couldn’t save on this device. Check storage space and try again.';
+      saving = false;
+      save.disabled = preparing;
+    }
+  };
+}
+function detail(initial: Plant) {
+  let p = initial;
+  document.title = p.name + ' · PlantCare';
+  app.innerHTML =
+    back() +
+    '<section class="detail"><div class="portrait">' +
+    photo(p) +
+    '</div><div><h1>' +
+    escaped(p.name) +
+    '</h1><p class="species">' +
+    escaped(p.label) +
+    ' · ' +
+    (p.indoor ? 'Indoors' : 'Outdoors') +
+    '</p>' +
+    '<div id="verdict"></div><p id="advice"></p><button id="location" class="plain" hidden>Garden weather</button></div></section>' +
+    '<section class="ledger"><h2>Watering history</h2><p id="last"></p><div id="week"></div>' +
+    '<button class="primary" id="water">Mark watered</button>' +
+    '<details id="past"><summary>Log a past watering</summary>' +
+    '<form id="backdate"><label>Watering date<input type="date" id="day" required></label>' +
+    '<button class="primary" id="saveDay">Save watering</button></form></details>' +
+    '<div id="feedback" role="status"></div>' +
+    '<details id="events"><summary>All waterings</summary><ul id="history"></ul></details></section>' +
+    '<a class="check" href="#/check/' +
+    p.id +
+    '">' +
+    camera +
+    ' Check plant health <span>›</span></a>';
+  el('location').onclick = openWeather;
+  const button = el<HTMLButtonElement>('water');
+  const past = el<HTMLDetailsElement>('past');
+  const day = el<HTMLInputElement>('day');
+  const saveDay = el<HTMLButtonElement>('saveDay');
+  past.ontoggle = () => {
+    if (!past.open) return;
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    day.value = day.max = localDay(yesterday);
+    el('feedback').textContent = '';
+  };
+  renderCare = () => {
+    el('verdict').innerHTML = care(p);
+    el('location').hidden = !usesWeather(p);
+    el('advice').textContent = p.interval
+      ? 'Fixed schedule every ' + p.interval + (p.interval === 1 ? ' day.' : ' days.')
+      : baseDays(p)
+        ? 'Base interval of ' +
+          baseDays(p) +
+          ' days. ' +
+          (usesWeather(p) ? weatherNote() : 'Check the soil before watering.')
+        : 'No preset schedule for this species. Check the soil before watering.';
+    el('last').textContent = last(p);
+    el('week').innerHTML = week(p.waterings, new Date(), p.dateOnly)
+      .map(
+        (d) =>
+          '<div class="' +
+          (d.today ? 'today' : '') +
+          '"><span>' +
+          d.date.toLocaleDateString('en-US', { weekday: 'short' }) +
+          '</span><svg viewBox="0 0 24 24" role="img" aria-label="' +
+          dateLabel(d.date) +
+          (d.watered ? ', watered' : ', no entry') +
+          '"><path d="' +
+          drop +
+          '" fill="' +
+          (d.watered ? 'var(--water)' : 'none') +
+          '"/></svg></div>',
+      )
+      .join('');
+    el('events').hidden = !p.waterings.length;
+    el('history').innerHTML = [...p.waterings]
+      .reverse()
+      .map((t) => {
+        const date = p.dateOnly?.[t];
+        const label = date
+          ? new Date(date + 'T12:00:00').toLocaleDateString('en-US', { dateStyle: 'medium' })
+          : new Date(t).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+        return '<li>' + label + '</li>';
+      })
+      .join('');
+  };
+  renderCare();
+  button.onclick = () => logWatering();
+  el<HTMLFormElement>('backdate').onsubmit = (event) => {
+    event.preventDefault();
+    void logWatering(day.value);
+  };
+  async function logWatering(date?: string) {
+    if (button.disabled) return;
+    if (date !== undefined && pastTime(date) === null) {
+      el('feedback').textContent = 'Choose a date before today.';
+      return;
+    }
+    button.disabled = saveDay.disabled = day.disabled = true;
+    try {
+      const { plant, added } = await water(p.id, date);
+      if (!button.isConnected) return;
+      el('feedback').textContent = date
+        ? (added ? 'Watering saved for ' : 'Already logged for ') + dateLabel(new Date(date + 'T12:00:00')) + '.'
+        : added ? 'Watering saved.' : 'Already logged just now.';
+      if (added && date) {
+        past.open = false;
+        el<HTMLDetailsElement>('events').open = true;
+      }
+      p = plant;
+      renderCare();
+    } catch {
+      if (button.isConnected)
+        el('feedback').textContent = 'Couldn’t log this watering. Check storage and try again.';
+    } finally {
+      button.disabled = saveDay.disabled = day.disabled = false;
+    }
+  }
+}
+function diagnose(p?: Plant) {
+  const path = p ? '/plant/' + p.id : '/';
+  document.title = 'Plant check · PlantCare';
+  app.innerHTML =
+    back(path, p ? 'Plant details' : 'My garden') +
+    '<h1>Check plant health</h1>' +
+    (p ? '<p>Checking ' + escaped(p.name) + '</p>' : '') +
+    '<div id="photos"></div>';
+  cleanup = mountPhotos(el('photos'), {
+    mode: 'diagnose',
+    onClose: () => {
+      location.hash = path;
+    },
+  }).dispose;
+}
+async function route() {
+  const seq = ++loadId;
+  if (settings.open) settings.close();
+  cleanup();
+  cleanup = renderCare = () => {};
+  downloads.forEach((url) => URL.revokeObjectURL(url));
+  downloads = [];
+  const [, page, id] = location.hash.split('/');
+  app.replaceChildren();
+  try {
+    if (page === 'add') add();
+    else if (page === 'check' && !id) diagnose();
+    else {
+      const data = await readGarden();
+      if (seq !== loadId) return;
+      plants = data;
+      const p = data.find((item) => item.id === id);
+      if (p && page === 'plant') detail(p);
+      else if (p && page === 'check') diagnose(p);
+      else home();
+    }
+  } catch {
+    if (seq !== loadId) return;
+    app.innerHTML =
+      '<h1>Garden unavailable</h1><p>Check that site storage is enabled, then try again.</p><button class="primary" id="retry">Try again</button>';
+    el('retry').onclick = route;
+  }
+  app.focus({ preventScroll: true });
+  window.scrollTo(0, 0);
+}
+window.addEventListener('hashchange', route);
+for (const event of ['online', 'offline', 'focus', 'storage']) window.addEventListener(event, refresh);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) void refresh();
+});
+setInterval(() => {
+  if (!document.hidden) void refresh();
+}, 60_000);
+void route();
+void refresh();
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker
+    .register('/sw.js')
+    .then((registration) => {
+      const worker = registration.installing;
+      if (worker && !registration.active)
+        worker.addEventListener('statechange', () => {
+          if (worker.state === 'redundant' && !registration.active) {
+            offlineError = true;
+            notice();
+          }
+        });
+    })
+    .catch(() => {
+      offlineError = true;
+      notice();
+    });
+} else {
+  offlineError = true;
+  notice();
+}

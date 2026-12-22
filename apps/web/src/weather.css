@@ -1,0 +1,67 @@
+.garden-weather {
+  display: grid;
+  gap: 1rem;
+  color: var(--ink);
+  font: 400 0.95rem/1.5 var(--sans);
+}
+.garden-weather p {
+  margin: 0;
+}
+.gw-info {
+  padding-block: 1rem;
+  border-block: 1px solid var(--line);
+}
+.gw-info strong {
+  display: block;
+  margin-bottom: 0.3rem;
+  font: 600 1.3rem/1.25 var(--serif);
+  overflow-wrap: anywhere;
+}
+.gw-note,
+.gw-message,
+.garden-weather a,
+.garden-weather small {
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+.gw-message:empty {
+  display: none;
+}
+.gw-actions {
+  display: grid;
+  gap: 0.6rem;
+}
+.gw-actions button,
+.gw-actions input {
+  color: inherit;
+  padding: 0.7rem 0.9rem;
+  min-height: 46px;
+  border: 1px solid var(--line);
+  background: transparent;
+  border-radius: 12px;
+  font: 500 1rem/1.25 var(--sans);
+}
+.gw-actions .gw-main {
+  color: var(--contrast);
+  background: var(--accent);
+  font: 600 1.08rem/1.25 var(--serif);
+}
+.gw-actions form {
+  display: grid;
+  align-items: end;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.5rem;
+  margin-block: 0.35rem;
+}
+.gw-actions label {
+  font: 500 0.9rem/1.3 var(--sans);
+}
+.gw-actions input {
+  display: block;
+  margin-top: 0.35rem;
+  width: 100%;
+  box-sizing: border-box;
+}
+.gw-actions small {
+  grid-column: 1 / -1;
+}

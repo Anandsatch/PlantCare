@@ -44,3 +44,17 @@ jobs:
         run: bun run --cwd "apps/${WORKSPACE}" test
         env:
           WORKSPACE: ${{ matrix.workspace }}
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.12
+      - run: bun install --frozen-lockfile
+      - run: bun run web:check
+      - run: bun run web:build
+      - name: Check private Worker packaging locally
+        working-directory: apps/backend
+        run: node_modules/.bin/wrangler deploy --dry-run --config wrangler.pilot.toml

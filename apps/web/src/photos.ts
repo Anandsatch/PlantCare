@@ -1,0 +1,463 @@
+import type { ApiResult, DiagnoseResponse, IdentifyResponse } from '@plantcare/api-types';
+
+type Mode = 'identify' | 'diagnose';
+type Options = {
+  mode: Mode;
+  onPreparing?: (busy: boolean) => void;
+  onPhoto?: (blob: Blob | null) => void;
+  onSpecies?: (slug: string, label: string) => void;
+  /** True while the user has their own species choice. A match is then offered, not applied. */
+  hasManualSpecies?: () => boolean;
+  onClose: () => void;
+};
+
+type Finding = {
+  heading: string;
+  detail: string;
+  species?: { slug: string; label: string };
+  tentative?: boolean;
+  steps?: string[];
+};
+
+const unreadable = 'Couldn’t open this photo. Try another photo or choose a JPEG.';
+const unavailable = 'Photo analysis is unavailable. Try again later.';
+const unclear = 'Try a closer photo in even light, with the plant in focus.';
+
+class PhotoError extends Error {
+  constructor(message: string, readonly signIn = false) {
+    super(message);
+  }
+}
+
+/** Preserve aspect ratio. Reject empty or unusually large decodes before drawing. */
+export function photoSize(width: number, height: number) {
+  if (!(width > 0 && height > 0 && width * height <= 60_000_000)) {
+    throw new PhotoError(unreadable);
+  }
+  const scale = Math.min(1, 1024 / Math.max(width, height));
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  };
+}
+
+/** Only new pixels enter the preview, storage, and network. No original EXIF or filename. */
+export async function preparePhoto(file: Blob): Promise<Blob> {
+  if (!/^image\/(jpeg|jpg|png|webp|heic|heif|avif)$/i.test(file.type) || !file.size) {
+    throw new PhotoError(unreadable);
+  }
+  if (file.size > 24 * 1024 * 1024) throw new PhotoError('Choose a photo smaller than 24 MB.');
+  const image = new Image();
+  const url = URL.createObjectURL(file);
+  const canvas = document.createElement('canvas');
+  try {
+    image.src = url;
+    await image.decode();
+    const size = photoSize(image.naturalWidth, image.naturalHeight);
+    canvas.width = size.width;
+    canvas.height = size.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new PhotoError(unreadable);
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, size.width, size.height);
+    ctx.drawImage(image, 0, 0, size.width, size.height);
+    const result = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/jpeg', 0.78),
+    );
+    if (!result?.size || result.type !== 'image/jpeg') throw new PhotoError(unreadable);
+    return result;
+  } finally {
+    URL.revokeObjectURL(url);
+    canvas.width = canvas.height = 0;
+  }
+}
+
+function validText(value: unknown, limit: number): value is string {
+  return (
+    typeof value === 'string' &&
+    !!value.trim() &&
+    value.length <= limit &&
+    !/[<>\u0000-\u001f\u202a-\u202e\u2066-\u2069]/.test(value)
+  );
+}
+
+// Free models drift from strict snake_case: "Monstera deliciosa", "monstera-deliciosa".
+function normalizeSlug(value: unknown) {
+  return typeof value === 'string'
+    ? value
+        .trim()
+        .toLowerCase()
+        .replace(/[\s\-.,'’"()×]+/g, '_')
+        .replace(/_+$/, '')
+    : '';
+}
+const HEALTHY =
+  /^(healthy(_(plant|leaf|leaves))?|no_(visible_|apparent_|obvious_)?(disease|issue|problem)s?(_detected|_found)?|none)$/;
+
+// Steps render as text, so symbols such as ">50%" are safe. Drop only unusable entries.
+function readSteps(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length > 8) throw new PhotoError(unavailable);
+  const steps = value
+    .filter((step): step is string => typeof step === 'string')
+    .map((step) => step.replace(/\s+/g, ' ').trim())
+    .filter(
+      (step) => step && step.length <= 500 && !/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/.test(step),
+    );
+  if (value.length && !steps.length) throw new PhotoError(unavailable);
+  return steps;
+}
+
+// Validate the specific fields we consume before showing any model output.
+export function interpretPhoto(mode: Mode, wire: unknown): Finding {
+  const response = wire as ApiResult<IdentifyResponse | DiagnoseResponse>;
+  if (response?.kind === 'rejected_off_topic') {
+    return { heading: 'I couldn’t find a plant', detail: unclear };
+  }
+  if (!response?.ok || response.kind !== 'success' || !response.data) throw new PhotoError(unavailable);
+  const data = response.data;
+  const { confidence, source } = data;
+  if (
+    (source !== 'free' && source !== 'paid_escalated') ||
+    !Number.isFinite(confidence) ||
+    confidence < 0 ||
+    confidence > 100
+  )
+    throw new PhotoError(unavailable);
+  const slug = normalizeSlug(
+    mode === 'identify'
+      ? (data as IdentifyResponse).species_slug
+      : (data as DiagnoseResponse).disease_slug,
+  );
+  const label =
+    mode === 'identify'
+      ? (data as IdentifyResponse).species_label
+      : (data as DiagnoseResponse).disease_label;
+  if (!/^[a-z0-9][a-z0-9_]{0,79}$/.test(slug)) throw new PhotoError(unavailable);
+  if (
+    /^(unknown|species_unknown|no_plant|not_a_plant|non_plant|not_plant|unidentified)$/.test(slug) ||
+    confidence < 30
+  ) {
+    return { heading: 'I can’t tell from this photo', detail: unclear };
+  }
+  if (!validText(label, 100)) throw new PhotoError(unavailable);
+  const score = Math.round(confidence) + '% confidence';
+  if (mode === 'identify') {
+    return {
+      heading: label,
+      detail:
+        score +
+        (confidence < 70
+          ? ' · A tentative match. Check the species before saving.'
+          : ' · Check the match before saving.'),
+      species: { slug, label },
+      tentative: confidence < 70,
+    };
+  }
+  // Suppress treatment suggestions for uncertain or healthy subjects.
+  if (confidence < 70) return { heading: 'The signs are unclear', detail: score + ' · ' + unclear };
+  if (HEALTHY.test(slug)) {
+    return {
+      heading: 'No obvious problems',
+      detail: score + ' · Keep an eye on new growth and the undersides of leaves.',
+    };
+  }
+  const steps = readSteps((data as DiagnoseResponse).fix_steps);
+  return {
+    heading: 'Possible cause · ' + label,
+    detail: score + ' · Confirm the signs before treating.',
+    steps: steps.length
+      ? steps
+      : ['Check the leaf undersides and soil moisture. Take a closer photo of any changes.'],
+  };
+}
+
+function serviceError(status: number, mode: Mode) {
+  if (status === 401)
+    return mode === 'identify' ? 'Sign in to identify this plant.' : 'Sign in to check this plant.';
+  if (status === 429 || status === 402) return 'Photo limit reached. Try again later.';
+  if (status === 504 || status === 408) return 'The check timed out. Tap to try again.';
+  if ([400, 413, 415].includes(status)) return unreadable;
+  return unavailable;
+}
+
+/** Each photo selection or retry makes at most one request. */
+export async function analyzePhoto(
+  mode: Mode,
+  photo: Blob,
+  signal: AbortSignal,
+  request: typeof fetch = fetch,
+  timeoutMs = 30_000,
+): Promise<Finding> {
+  if (photo.type !== 'image/jpeg' || !photo.size) throw new PhotoError(unreadable);
+  const body = new FormData();
+  body.set('image', photo, 'plant.jpg');
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  signal.throwIfAborted();
+  signal.addEventListener('abort', cancel, { once: true });
+  const timeout = setTimeout(cancel, timeoutMs);
+  try {
+    const response = await request('/api/' + mode, {
+      method: 'POST',
+      body,
+      signal: controller.signal,
+      credentials: 'same-origin',
+      redirect: 'error',
+      cache: 'no-store',
+      headers: { 'X-Device-Id': 'web-pilot' },
+    });
+    if (!response.ok) {
+      // The pilot maps provider quota failures to 503. Never surface provider text.
+      const error = response.status === 503 ? await response.json().catch(() => null) : null;
+      throw new PhotoError(
+        serviceError(error?.message === 'quota_unavailable' ? 429 : response.status, mode),
+        response.status === 401,
+      );
+    }
+    return interpretPhoto(mode, await response.json());
+  } catch (error) {
+    if (signal.aborted) throw error;
+    if (controller.signal.aborted) throw new PhotoError(serviceError(504, mode));
+    if (error instanceof PhotoError) throw error;
+    if (error instanceof SyntaxError) throw new PhotoError(unavailable);
+    throw new PhotoError('Couldn’t reach the photo service. Check your connection and try again.');
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener('abort', cancel);
+  }
+}
+
+function element<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string) {
+  const node = document.createElement(tag);
+  if (text) node.textContent = text;
+  return node;
+}
+
+/** The cached shell never triggers a browser sign-in. This path always reaches the server. */
+function signInLink() {
+  const link = element('a', 'Sign in');
+  link.href = '/signin';
+  link.className = 'plain';
+  return link;
+}
+
+function button(label: string, action: () => void) {
+  const node = element('button', label);
+  node.type = 'button';
+  node.onclick = action;
+  return node;
+}
+
+/** No garden storage access here. A quick check has no save path. */
+export function mountPhotos(host: HTMLElement, options: Options) {
+  const identify = options.mode === 'identify';
+  const root = element('section');
+  root.className = 'pc-photo';
+  root.setAttribute('aria-label', identify ? 'Plant photo' : 'Photo check');
+  const image = element('img');
+  image.alt = 'Selected plant photo';
+  const pickers = element('div');
+  pickers.className = 'pc-pickers';
+  const feedback = element('div');
+  feedback.className = 'pc-finding';
+  feedback.setAttribute('role', 'status');
+  feedback.setAttribute('aria-live', 'polite');
+  const note = element('p');
+  note.className = 'pc-photo-note';
+  const controls = element('div');
+  controls.className = 'pc-photo-actions';
+
+  let photo: Blob | null = null;
+  let previewUrl = '';
+  let revision = 0;
+  let pending: AbortController | null = null;
+  let preparing = false;
+  let analyzed = false;
+  let manual = false;
+  const camera = input(true);
+  const library = input(false);
+  const capture = button('Take photo', () => camera.click());
+  const select = button('Choose photo', () => library.click());
+  const remove = button('Remove', () => setPhoto(null));
+  remove.className = 'pc-photo-link';
+  const run = button(identify ? 'Identify plant' : 'Check plant health', check);
+  run.className = 'pc-photo-primary';
+  const cancel = button('Cancel check', () => {
+    resetRequest();
+    feedback.textContent = 'Check canceled.';
+    update();
+  });
+  pickers.append(capture, select, remove);
+  controls.append(run, cancel);
+  root.append(camera, library, image, pickers, note, controls, feedback);
+  if (!identify) {
+    const done = button('Done', options.onClose);
+    done.className = 'pc-photo-link';
+    root.append(done);
+  }
+  host.replaceChildren(root);
+  update();
+  window.addEventListener('online', update);
+  window.addEventListener('offline', update);
+
+  function update() {
+    options.onPreparing?.(preparing || !!pending);
+    image.hidden = !photo;
+    capture.textContent = photo ? 'Retake' : 'Take photo';
+    select.textContent = photo ? 'Replace' : 'Choose photo';
+    remove.hidden = !photo;
+    run.hidden = !photo || !!pending || analyzed;
+    run.disabled = preparing || !navigator.onLine;
+    cancel.hidden = !pending;
+    controls.hidden = run.hidden && cancel.hidden;
+    note.textContent = !navigator.onLine
+      ? identify
+        ? 'Offline. Save manually or reconnect to identify.'
+        : 'Reconnect to check the photo.'
+      : identify
+        ? 'Taking or choosing a photo sends a resized copy to OpenRouter for species detection. You can also choose a species manually.'
+        : !photo
+          ? 'Show the affected area in even light. This check won’t change your garden.'
+          : 'Only the resized photo goes to the AI service when you start a check.';
+  }
+
+  function resetRequest() {
+    revision++;
+    pending?.abort();
+    pending = null;
+    preparing = false;
+    feedback.replaceChildren();
+  }
+
+  function setPhoto(next: Blob | null) {
+    resetRequest();
+    analyzed = false;
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    previewUrl = next ? URL.createObjectURL(next) : '';
+    if (previewUrl) image.src = previewUrl;
+    else image.removeAttribute('src');
+    photo = next;
+    if (identify) options.onPhoto?.(next);
+    update();
+  }
+
+  function input(useCamera: boolean) {
+    const field = element('input');
+    field.type = 'file';
+    field.accept = 'image/*';
+    field.hidden = true;
+    field.setAttribute('aria-label', useCamera ? 'Camera' : 'Photo library');
+    if (useCamera) {
+      field.setAttribute('capture', 'environment');
+      field.addEventListener('cancel', () => {
+        if (!photo && !preparing) {
+          feedback.textContent = identify
+            ? 'No photo taken. Choose a photo or enter the species below.'
+            : 'No photo taken. You can choose one from your library.';
+        }
+      });
+    }
+    field.onchange = async () => {
+      const file = field.files?.[0];
+      field.value = '';
+      if (!file) return;
+      resetRequest();
+      const current = revision;
+      preparing = true;
+      manual = false;
+      analyzed = false;
+      feedback.textContent = 'Preparing photo…';
+      update();
+      try {
+        const next = await preparePhoto(file);
+        if (current !== revision) return;
+        setPhoto(next);
+        if (identify && !manual && navigator.onLine) void check();
+      } catch (error) {
+        if (current !== revision) return;
+        preparing = false;
+        feedback.textContent =
+          (error instanceof PhotoError ? error.message : unreadable) +
+          (photo ? ' Your previous photo is still selected.' : '');
+        update();
+      }
+    };
+    return field;
+  }
+
+  async function check() {
+    if (!photo || pending || preparing || !navigator.onLine || analyzed) return;
+    const controller = new AbortController();
+    pending = controller;
+    feedback.textContent = identify ? 'Identifying species…' : 'Looking closely…';
+    update();
+    try {
+      const finding = await analyzePhoto(options.mode, photo, controller.signal);
+      if (controller.signal.aborted) return;
+      feedback.replaceChildren(element('h3', finding.heading), element('p', finding.detail));
+      if (finding.steps) {
+        const list = element('ol');
+        for (const step of finding.steps) list.append(element('li', step));
+        feedback.append(list);
+      }
+      const match = finding.species;
+      if (identify && match && options.onSpecies && !finding.tentative && !options.hasManualSpecies?.()) {
+        options.onSpecies(match.slug, match.label);
+      } else if (identify && match && options.onSpecies) {
+        const use = button('Use this species', () => {
+          options.onSpecies?.(match.slug, match.label);
+          use.textContent = 'Species selected';
+          use.disabled = true;
+        });
+        feedback.append(use);
+      }
+      analyzed = true;
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        feedback.textContent = error instanceof PhotoError ? error.message : unavailable;
+        if (error instanceof PhotoError && error.signIn) {
+          if (identify)
+            feedback.append(
+              element('p', 'Signing in reloads the app. Save this plant first to keep what you entered.'),
+            );
+          feedback.append(signInLink());
+        }
+      }
+    } finally {
+      if (pending === controller) {
+        pending = null;
+        update();
+      }
+    }
+  }
+
+  return {
+    autodetect() {
+      manual = false;
+      if (preparing || pending) return;
+      if (!photo || !navigator.onLine) {
+        feedback.textContent = !navigator.onLine
+          ? 'Reconnect to identify a plant, or choose a species manually.'
+          : 'Take a photo or choose one from your library to detect the species.';
+        capture.focus({ preventScroll: true });
+        pickers.scrollIntoView({ block: 'center' });
+        return;
+      }
+      analyzed = false;
+      void check();
+    },
+    keepManualSelection() {
+      manual = true;
+      if (preparing) return;
+      resetRequest();
+      update();
+    },
+    dispose() {
+      resetRequest();
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      window.removeEventListener('online', update);
+      window.removeEventListener('offline', update);
+      root.remove();
+    },
+  };
+}

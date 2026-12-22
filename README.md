@@ -2,6 +2,10 @@
 
 A botanical field guide for your real plants. Local-first plant care app for iOS + Android, in the **Conservatory** design language — warm, editorial, paper-feel.
 
+## Private web pilot
+
+See the [web app guide](apps/web/README.md) for local use, the [technical plan](plans/web-pilot.md) for architecture and the [field protocol](plans/web-field-trial.md) for iPhone verification. The pilot uses a separate Worker configuration and local browser storage.
+
 ## Stack
 
 - **Mobile:** Expo SDK 55 + Expo Router 5 (React Native 0.85)
