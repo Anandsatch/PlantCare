@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 310">
+<defs>
+<g id="leaf">
+<path d="M0 0C-38-11-47-53-23-74Q-12-84 0-100C9-78 44-71 36-36Q32-11 0 0Z" stroke="#274634" stroke-width="1.8"/>
+<path d="M0 1Q-4-36 0-94M-1-17Q-5-35-27-44M-2-35Q-8-52-24-59M-2-53Q-3-65-14-74M-2-22Q9-40 32-45M-2-41Q9-55 27-60M-1-59Q6-71 14-74" stroke="#274634" stroke-width="1.25" fill="none"/>
+</g>
+<pattern id="hatch" width="4" height="3" patternUnits="userSpaceOnUse" patternTransform="rotate(10)"><path d="M1 0V3" stroke="#532f1c" stroke-width="1" opacity=".38"/></pattern>
+</defs>
+<circle cx="177" cy="154" r="136" fill="#e5e8d6"/>
+<path d="M27 265H329M44 271H314M71 277H219" fill="none" stroke="#677a58" stroke-width="1.3" stroke-linecap="round"/>
+<ellipse cx="172" cy="260" rx="112" ry="8" fill="#a9b699"/>
+<g stroke="#254630" stroke-width="3" fill="none">
+<path d="M171 207Q186 151 140 91M183 204Q173 116 230 75M192 205Q209 144 262 143M155 206Q145 139 83 141M177 202Q151 155 163 127"/>
+</g>
+<use href="#leaf" transform="translate(144 97) rotate(-24) scale(.92)" fill="#779364"/>
+<use href="#leaf" transform="translate(204 111) rotate(35) scale(1.05)" fill="#94ac75"/>
+<use href="#leaf" transform="translate(114 149) rotate(-57) scale(.89)" fill="#adc188"/>
+<use href="#leaf" transform="translate(233 156) rotate(74) scale(.83)" fill="#698c64"/>
+<use href="#leaf" transform="translate(169 157) rotate(-11) scale(.8)" fill="#bacd95"/>
+<path d="M117 191H234L218 252Q214 266 175 266T133 252Z" fill="#c9865d" stroke="#543e2c" stroke-width="2"/>
+<path d="M125 194L137 251Q142 262 175 263L158 194ZM207 194 191 264Q215 262 218 252L232 194Z" fill="url(#hatch)"/>
+<path d="M113 182Q113 173 174 173T238 182V200Q180 209 113 200Z" fill="#e6ac7e" stroke="#543e2c" stroke-width="2"/>
+<ellipse cx="175" cy="182" rx="58" ry="6" fill="#695039"/>
+<path d="M162 183 149 151M177 183 163 139M184 184 188 153M199 182 217 150" stroke="#254630" stroke-width="3"/>
+<use href="#leaf" transform="translate(157 167) rotate(-116) scale(.65)" fill="#698f66"/>
+<use href="#leaf" transform="translate(204 161) rotate(124) scale(.62)" fill="#b5cc9c"/>
+</svg>

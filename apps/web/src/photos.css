@@ -1,0 +1,80 @@
+.pc-photo {
+  display: grid;
+  gap: 0.65rem;
+  min-width: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.pc-photo [hidden] {
+  display: none !important;
+}
+.pc-photo img {
+  width: 100%;
+  max-height: min(34vh, 20rem);
+  object-fit: contain;
+  background: color-mix(in srgb, var(--sage) 22%, transparent);
+  border-radius: 1rem;
+}
+.pc-pickers,
+.pc-photo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.pc-photo button {
+  flex: 1 1 auto;
+  min-height: 44px;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 0.8rem;
+  background: transparent;
+  font: 600 0.925rem/1.3 var(--sans);
+  padding: 0.65rem 0.7rem;
+  color: var(--ink);
+  cursor: pointer;
+}
+.pc-photo button:active,
+.pc-photo .pc-pickers button:first-child {
+  background: color-mix(in srgb, var(--sage) 26%, transparent);
+}
+.pc-photo button.pc-photo-primary {
+  background: var(--accent);
+  color: var(--contrast);
+  font: 600 1.1rem/1.25 var(--serif);
+}
+.pc-photo button.pc-photo-link {
+  border-color: transparent;
+  text-decoration: underline;
+  text-underline-offset: 0.22em;
+}
+.pc-photo button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.pc-photo p.pc-photo-note,
+.pc-finding p {
+  margin: 0;
+  color: var(--muted);
+  font: 400 0.84rem/1.5 var(--sans);
+}
+.pc-finding:empty {
+  display: none;
+}
+.pc-finding:not(:empty) {
+  display: grid;
+  gap: 0.45rem;
+  border-inline-start: 3px solid var(--sage);
+  padding: 0.2rem 0.2rem 0.2rem 0.85rem;
+  font: 400 0.95rem/1.5 var(--sans);
+}
+.pc-finding h3 {
+  margin: 0;
+  font: 600 1.3rem/1.3 var(--serif);
+}
+.pc-finding ol {
+  padding-inline-start: 1.25rem;
+  margin: 0.2rem 0 0;
+}
+.pc-finding li + li {
+  margin-block-start: 0.35rem;
+}

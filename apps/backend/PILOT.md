@@ -1,0 +1,81 @@
+# Private PlantCare Worker
+
+The pilot uses a dedicated Worker and a single origin for the application,
+weather and photo requests. Keep the original mobile proxy separate. Its
+deployment config and paid escalation policy are unsuitable for this pilot.
+
+## Run locally
+
+With the repository dependencies installed, start in `apps/backend`.
+
+```sh
+bun run typecheck
+bun run test
+bun ../web/build.ts
+bun run dev:pilot --port 8794
+```
+
+At `http://127.0.0.1:8794/`, sign in as `garden` with the temporary password
+printed in the interactive terminal. The launcher generates a new password
+on each start and disables inference. Hosted requests reject all passwords
+with the reserved `local-only-` prefix. The local launcher uses Wrangler's
+experimental required secrets setting to limit environment bindings.
+The shell and API both require authentication. A POST to a vision endpoint
+returns 503 locally. Weather and ZIP lookup can still use external services,
+so use synthetic locations. Run the tests for mocked success and error paths.
+
+## Service boundaries
+
+- `wrangler.pilot.toml` sends every request through the Worker before assets.
+  A missing or invalid password configuration returns 503. Missing or wrong
+  credentials return 401. Basic authentication is for one tester on HTTPS.
+  It protects network requests. Previously cached UI and device storage may
+  remain available offline after password rotation. Use a trusted device.
+- The Worker accepts GET `/health` and GET `/api/weather?lat=…&lon=…`.
+  POST `/api/identify` and POST `/api/diagnose` require `X-Device-Id`
+  (8–128 characters) and a multipart `image` file. The device ID has no
+  authority over access or limits. The maximum envelope is 9 MiB, the file
+  limit is 8 MiB, and the client prepares a resized, metadata-free JPEG.
+  OpenRouter and its selected provider receive that image. Only use test
+  images cleared for that purpose.
+- One SQLite-backed Durable Object reserves quota atomically before calls.
+  The two vision routes share four attempts per UTC minute and 40 per UTC
+  day. Weather has separate limits of 12 per minute and 240 per day.
+  Malformed and failed attempts count. A full window returns 429 with
+  `Retry-After`. A failed counter never grants access.
+- Each image request gets at most one 12-second OpenRouter call through
+  [the free router](https://openrouter.ai/docs/guides/routing/routers/free-models-router).
+  [Provider settings](https://openrouter.ai/docs/guides/routing/provider-selection)
+  set prompt, completion, request and image price ceilings to zero. No
+  automatic retries or paid upgrades. A free vision model may be unavailable.
+  Provider quota failures return 503, timeouts 504 and invalid output 502.
+  These limits cover model usage only. Check hosting quotas separately.
+- Wrangler provisions a dedicated weather KV binding. Its cache stores
+  approximate location keys for one hour. The pilot disables Worker
+  observability and adds no application logs. Keep raw requests, credentials,
+  actual locations and photos out of verification records.
+
+## Private release checks
+
+1. Build the client and inspect `../web/dist` for unexpected files. Validate
+   packaging with `bunx wrangler deploy --dry-run --config wrangler.pilot.toml`.
+   Check the target account and URL before a live release.
+2. Use the pilot config for all release operations. Confirm HTTPS and the
+   isolated Worker name. Store a random 20–128 character printable ASCII
+   password (no spaces) and dedicated restricted provider key in the
+   approved secret store. Provision `PILOT_PASSWORD` and `OPENROUTER_API_KEY`
+   through the Worker secret interface. Never put real values in source,
+   CLI arguments, browser storage or plaintext config. Verify the KV,
+   Durable Object migration and asset bindings on the selected account.
+3. From a clean browser, confirm unauthenticated requests to the shell,
+   manifest, Worker script and API return 401. Sign in and check the
+   authenticated health response. Confirm iPhone standalone installation,
+   relaunch, offline reads and recovery when credentials expire.
+4. Submit one sanitized plant fixture through each photo route. Confirm
+   valid results and zero model charges. Record build, date, verifier,
+   status and the returned `X-Vision-Model` value when available. Report
+   missing provider evidence separately. Confirm weather with a synthetic
+   location. Do not intentionally consume live quota to test limits.
+5. If validation fails, stop the pilot or roll back the Worker and assets
+   together. Revoke access and provider credentials if needed. Preserve
+   device data for diagnosis without sharing it.

@@ -1,0 +1,30 @@
+# Dedicated entry point for the web pilot. No route to the native proxy.
+name = "plantcare-web-pilot"
+main = "src/pilot.ts"
+compatibility_date = "2026-04-01"
+compatibility_flags = ["nodejs_compat"]
+preview_urls = false
+
+[secrets]
+required = ["PILOT_PASSWORD", "OPENROUTER_API_KEY"]
+
+[assets]
+directory = "../web/dist"
+binding = "ASSETS"
+run_worker_first = true
+
+# Wrangler provisions a separate cache for this Worker.
+[[kv_namespaces]]
+binding = "WEATHER_CACHE"
+
+[[durable_objects.bindings]]
+name = "PILOT_LIMITS"
+class_name = "PilotLimits"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["PilotLimits"]
+
+# Request URLs can contain the garden's approximate coordinates.
+[observability]
+enabled = false

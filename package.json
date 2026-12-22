@@ -15,7 +15,10 @@
     "test": "bun run test:mobile && bun run test:backend",
     "test:mobile": "bun --cwd apps/mobile test",
     "test:backend": "bun --cwd apps/backend test",
-    "typecheck": "bun --cwd apps/mobile typecheck && bun --cwd apps/backend typecheck"
+    "typecheck": "bun --cwd apps/mobile typecheck && bun --cwd apps/backend typecheck",
+    "web:build": "bun apps/web/build.ts",
+    "web:check": "tsc -p apps/web/tsconfig.json && bun test apps/web/test",
+    "web:dev": "bun run web:build && bun run --cwd apps/backend dev:pilot"
   },
   "devDependencies": {
     "typescript": "^5.6.0"
