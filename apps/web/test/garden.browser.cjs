@@ -176,6 +176,19 @@ async function run() {
               },
             ],
           });
+        if (url.hostname === 'geocoding-api.open-meteo.com') {
+          const name = url.searchParams.get('name');
+          if (name === 'Outage') throw Error('Offline');
+          const place = (admin1) => ({
+            name,
+            admin1,
+            country_code: 'US',
+            feature_code: 'PPL',
+            latitude: 10.12,
+            longitude: -15.42,
+          });
+          return Response.json(name === 'Portland' ? { results: ['Oregon', 'Maine'].map(place) } : {});
+        }
         if (
           url.origin !== location.origin ||
           url.pathname !== '/api/weather' ||
@@ -198,8 +211,35 @@ async function run() {
       };
     });
     await page.locator('#location').click();
-    await page.getByLabel('US ZIP code').fill('00501');
-    await page.getByText('Find area').click();
+    const place = page.getByLabel('Town, city or ZIP code');
+    const find = page.getByText('Find area');
+    const choices = page.getByRole('group', { name: 'Which one?' });
+    const skip = page.getByText('Skip for now');
+    await place.fill('Nowhere');
+    await find.click();
+    await page.getByText(/No place found/).waitFor();
+    await place.fill('Outage');
+    await find.click();
+    await page.getByText(/Couldn’t reach the place search/).waitFor();
+    await place.fill('Portland');
+    await find.click();
+    await choices.waitFor();
+    assert.deepEqual(await choices.getByRole('button').allTextContents(), [
+      'Portland, Oregon',
+      'Portland, Maine',
+    ]);
+    assert.equal(await skip.isVisible(), false);
+    await take(page, 'places');
+    await place.fill('Portlan');
+    await choices.waitFor({ state: 'hidden' });
+    assert.equal(await skip.isVisible(), true);
+    await place.fill('Portland');
+    await find.click();
+    await choices.getByRole('button', { name: 'Portland, Maine' }).click();
+    await page.locator('dialog').getByText('Portland, Maine').waitFor();
+    await page.getByText('Choose another area').click();
+    await place.fill('00501');
+    await find.click();
     await page.getByText('Save garden location').click();
     await page
       .locator('dialog')

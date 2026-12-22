@@ -11,7 +11,7 @@ bun run web:check
 bun run web:dev --port 8794
 ```
 
-Open http://127.0.0.1:8794/ in a clean profile. Sign in as `garden` with the temporary password printed in the terminal. A restart generates a new password. Hosted requests reject local preview passwords. The local Worker disables AI calls. Use a test plant and synthetic area for weather. ZIP lookup sends the ZIP to Zippopotam.us. The forecast service receives approximate coordinates.
+Open http://127.0.0.1:8794/ in a clean profile. Sign in as `garden` with the temporary password printed in the terminal. A restart generates a new password. Hosted requests reject local preview passwords. The local Worker disables AI calls. Use a test plant and synthetic area for weather. Place search sends a US ZIP to Zippopotam.us. Town names go to Open-Meteo, as do codes that Zippopotam.us cannot resolve. The forecast service receives approximate coordinates.
 
 The app uses the native project's local font packages and portable watering and species modules. No additional browser runtime dependencies are needed. Rebuild with `bun run web:build` after source edits. Close all tabs for this origin and reopen to activate a new service worker. The build prints the shell hash. In browser storage it appears as the suffix of the PlantCare cache name.
 
@@ -29,4 +29,4 @@ ENGINE=webkit node apps/web/test/garden.browser.cjs
 ENGINE=webkit node apps/web/test/photos.browser.cjs
 ```
 
-These use disposable browser contexts. The garden test covers the real service worker, IndexedDB writes, history and offline reopening. For WebKit it stops a loopback proxy and simulates the browser's online indicator. The photo test covers automatic identification on camera and library selection, retries and manual corrections. It uses a synthetic image, removes a metadata marker and checks the saved bytes after reopening. Photo responses, ZIP and forecast data are controlled fixtures. The browser checks cannot verify the icon, permission prompts or persistence on a physical iPhone. Keep the deployment steps separate from the local tests.
+These use disposable browser contexts. The garden test covers the real service worker, IndexedDB writes, history and offline reopening. For WebKit it stops a loopback proxy and simulates the browser's online indicator. The photo test covers automatic identification on camera and library selection, retries and manual corrections. It uses a synthetic image, removes a metadata marker and checks the saved bytes after reopening. Photo responses, place search and forecast data are controlled fixtures. The browser checks cannot verify the icon, permission prompts or persistence on a physical iPhone. Keep the deployment steps separate from the local tests.

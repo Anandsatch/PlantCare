@@ -17,7 +17,7 @@ Use one line per calendar day, including missed days. Record what actually happe
 | Example only | Yes | Check soil, still damp, skipped | Yes | Cold launch passed | Test build, Wi-Fi |
 
 - Days 1–3. Confirm manual entry, automatic identification from both photo inputs, a manual correction and one deliberate double tap on Mark watered. Check that only one event appears.
-- Days 4–6. Allow location once, confirm the area, then deny permission and try ZIP fallback. Change and clear the area. Compare the indoor schedule against the outdoor plant.
+- Days 4–6. Allow location once, confirm the area, then deny permission and search by ZIP and by a town name that several states share. Change and clear the area. Compare the indoor schedule against the outdoor plant.
 - Days 7–9. Log a missed watering offline, check for duplicates and verify the weekly ledger, a return to service and another cold launch. Compare saved counts.
 - Days 10–12. Try diagnosis on a saved plant and an unsaved photo. Retake and cancel. Record uncertain results and whether the next step was useful.
 - Days 13–14. Repeat the highest-friction task. Compare final watering history to entries and look for lost or duplicated records.

@@ -95,7 +95,9 @@ describe('Private web pilot', () => {
     expect(await res.text()).toBe('shell');
     expect(res.headers.get('X-Auth-Present')).toBe('false');
     expect(res.headers.get('Cache-Control')).toContain('private');
-    expect(res.headers.get('Content-Security-Policy')).toContain('https://api.zippopotam.us');
+    expect(res.headers.get('Content-Security-Policy')).toContain(
+      "connect-src 'self' https://api.zippopotam.us https://geocoding-api.open-meteo.com",
+    );
     expect(await (await request('/health')).json()).toMatchObject({ ok: true });
   });
 
