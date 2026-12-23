@@ -41,7 +41,7 @@ Map manual species names onto the existing interval table and reuse the native w
 
 ## 4. Photo identification
 
-Offer camera and library from the add form. Decode locally, constrain output dimensions, re-encode as JPEG to discard metadata, and identify only when the person chooses “Identify from photo” under Species. Both camera and library selection start identification online. The species menu can direct the user back to the photo controls or retry an existing photo. Keep the manual path available without connectivity or a photo. POST a multipart image to /api/identify. Treat model output as text. Fill the editable species field for matches at or above 70% confidence, require confirmation for tentative suggestions and preserve the draft after denial, retake, invalid input or a failed request. Store the stripped photo only with the confirmed plant. Cancel obsolete requests and release preview URLs.
+Offer camera and library from the add form. Decode locally, constrain output dimensions, re-encode as JPEG to discard metadata, and identify only when the person chooses “Identify from photo” under Species. Selecting a photo sends nothing. Without a photo, the species menu asks for one first, and choosing it again retries. Keep the manual path available without connectivity or a photo. POST a multipart image to /api/identify. Treat model output as text. Fill the editable species field for matches at or above 70% confidence, require confirmation for tentative suggestions and preserve the draft after denial, retake, invalid input or a failed request. Store the stripped photo only with the confirmed plant. Cancel obsolete requests and release preview URLs.
 
 ## 5. Garden location and forecast
 
