@@ -36,8 +36,8 @@ flowchart TD
   B -->|Dry| C[Time to water]
   C -->|I watered it| D[Log a watering now. The schedule restarts]
   C -->|I'll do it later| E[Water today, until a watering is logged]
-  B -->|Damp| F[Skip, until a short wait ends]
-  B -->|Wet| G[Skip, until a longer wait ends. Suggest checking drainage]
+  B -->|Damp| F[All set, until a short wait ends]
+  B -->|Wet| G[All set, until a longer wait ends. Suggest checking drainage]
   B -->|I'm not sure| H[Show the wooden stick test]
   H --> B
   F --> A
@@ -48,8 +48,8 @@ flowchart TD
 |---|---|---|
 | Dry, watered | The usual status after a watering | Watering saved. |
 | Dry, later | Water today | You found dry soil on Dec 21. Water it, then mark it watered. |
-| Damp | Skip | You found damp soil on Dec 21. Don't water yet. Check again on Dec 24. |
-| Wet | Skip | You found wet soil on Dec 21. Don't water yet. Check again on Dec 26. If it's still wet then, make sure the pot drains. |
+| Damp | All set | You found damp soil on Dec 21. Don't water yet. Check again on Dec 24. |
+| Wet | All set | You found wet soil on Dec 21. Don't water yet. Check again on Dec 26. If it's still wet then, make sure the pot drains. |
 | I'm not sure | No change | Push a dry wooden stick to the bottom of the pot and wait a minute. If it comes out clean, the soil is dry. |
 
 The dates above are for a species with a 10-day interval. Every answer can be undone with one tap.

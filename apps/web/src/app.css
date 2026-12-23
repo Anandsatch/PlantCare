@@ -222,7 +222,9 @@ small {
   text-decoration: none;
 }
 .row {
+  position: relative;
   display: grid;
+  align-items: center;
   grid-template-columns: 105px minmax(0, 1fr) auto;
   gap: 1.25rem;
   padding: 1.5rem 0;
@@ -234,8 +236,152 @@ small {
   object-fit: cover;
   border-radius: 18px;
 }
-.row h2 {
+.row h3 {
+  margin: 0;
+  font: 400 1.45rem/1.12 var(--serif);
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+}
+.row h3 a {
+  display: inline;
+}
+/* The whole row opens the plant. Its label sits above this link. */
+.row h3 a::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.row .chip {
+  position: relative;
+  z-index: 1;
+}
+.row .more {
+  transform: rotate(90deg);
+}
+main > section[id] {
+  margin-top: 1.6rem;
+}
+main > section[id] > h2 {
   font-size: 1.45rem;
+}
+main > section .plants {
+  margin-top: 0.8rem;
+}
+#settled .row {
+  grid-template-columns: 56px minmax(0, 1fr);
+  gap: 1rem;
+  padding: 0.8rem 0;
+}
+#settled .row img {
+  grid-row: auto;
+  aspect-ratio: 1;
+  border-radius: 14px;
+}
+#settled .state {
+  display: none;
+}
+#settled h3 {
+  font-size: 1.15rem;
+}
+#settled .species {
+  margin: 0;
+}
+#sheet {
+  width: min(100%, 32rem);
+  max-width: none;
+  max-height: 88dvh;
+  margin: auto auto 0;
+  padding-bottom: calc(1.35rem + env(safe-area-inset-bottom));
+  border-width: 1px 0 0;
+  border-radius: 22px 22px 0 0;
+}
+#sheet[open] {
+  animation: rise 0.2s ease-out;
+}
+@keyframes rise {
+  from {
+    transform: translateY(40%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #sheet[open] {
+    animation: none;
+  }
+}
+#sheet .bar {
+  flex-wrap: nowrap;
+  margin-bottom: 0.4rem;
+}
+#sheet h2 {
+  outline: none;
+}
+#sheet .soil {
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+#sheet h3,
+#sheet .soil h2 {
+  margin: 0;
+  font: 600 1.2rem/1.25 var(--serif);
+}
+#sheet strong {
+  color: var(--ink);
+}
+#due:not(:empty),
+.due-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.65rem 0.8rem;
+  align-items: center;
+  padding: 1rem;
+  border-radius: 16px;
+  color: #1f3826;
+  background: var(--water);
+}
+#due svg,
+.due-card svg {
+  width: 32px;
+  height: 32px;
+  fill: #faf6ee;
+}
+#due h2,
+.due-card h2 {
+  display: block;
+  font: 600 1.25rem/1.25 var(--serif);
+  letter-spacing: normal;
+}
+#due p,
+.due-card p {
+  color: inherit;
+  font-size: 0.9rem;
+}
+#due .primary,
+.due-card .primary {
+  grid-column: 1 / -1;
+  color: #faf6ee;
+  background: #1f3826;
+}
+#undo {
+  position: sticky;
+  bottom: calc(0.75rem + env(safe-area-inset-bottom));
+  z-index: 2;
+  margin-top: 1rem;
+}
+#undo:empty {
+  display: none;
+}
+#undo:not(:empty) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 48px;
+  padding: 0.3rem 1rem;
+  border-radius: 12px;
+  color: var(--contrast);
+  background: var(--accent);
+  font-size: 0.94rem;
 }
 .species {
   font-size: 0.94rem;
@@ -266,6 +412,18 @@ small {
 .water {
   --tone: var(--water);
 }
+.chip.water {
+  color: #1f3826;
+  background: var(--water);
+}
+.chip.water svg:not(.more) {
+  fill: currentColor;
+}
+.chip.late {
+  --tone: var(--accent);
+  color: var(--contrast);
+  background: var(--accent);
+}
 .skip {
   --tone: var(--sage);
 }
@@ -276,18 +434,20 @@ button.chip {
   padding-inline: 0.8rem;
   border-width: 1.5px;
 }
-.more {
-  font-size: 1.15rem;
-  font-weight: 400;
+.chip .more {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke-width: 2.4;
 }
 .chip[aria-expanded='true'] .more {
   transform: rotate(90deg);
 }
 #verdict,
-#soil h2 {
+.soil h2 {
   outline: none;
 }
-#soil {
+.soil {
   display: grid;
   gap: 0.65rem;
   margin-bottom: 0.85rem;
@@ -295,10 +455,10 @@ button.chip {
   border: 1px solid var(--line);
   border-radius: 16px;
 }
-#soil h2 {
+.soil h2 {
   font: 600 1.3rem/1.25 var(--serif);
 }
-#soil p {
+.soil p {
   font-size: 0.93rem;
 }
 .answer {
@@ -310,7 +470,8 @@ button.chip {
   border-radius: 12px;
   text-align: left;
 }
-[data-act='later'] {
+[data-act='later'],
+[data-act='soil'] {
   justify-content: center;
 }
 .detail .plain {
@@ -364,6 +525,10 @@ input[type='radio'] {
   height: 20px;
   accent-color: var(--ink);
   margin: 0;
+}
+#match:empty,
+#match .pc-finding:empty {
+  display: none;
 }
 #hint {
   margin-top: -0.6rem;
@@ -493,7 +658,7 @@ dialog::backdrop {
     grid-row: span 2;
     aspect-ratio: 0.82;
   }
-  .row h2 {
+  .row h3 {
     font-size: 1.3rem;
   }
   .portrait img {

@@ -1,5 +1,9 @@
 import { SPECIES_CATALOG } from '../../mobile/src/screens/speciesCatalog';
-import { computeWateringStatus, type WateringEngineWeather } from '../../mobile/src/watering/engine';
+import {
+  applyWeatherModifier,
+  computeWateringStatus,
+  type WateringEngineWeather,
+} from '../../mobile/src/watering/engine';
 import { getIntervalDays } from '../../mobile/src/watering/species';
 
 export type SoilFeel = 'dry' | 'damp' | 'wet';
@@ -80,6 +84,46 @@ export function status(p: Plant, weather: WateringEngineWeather | null, nowMs = 
     nowMs,
     weather,
   });
+}
+
+/** When the plant next needs a look, or when it first needed water. Null without a schedule to count from. */
+export function dueAt(p: Plant, weather: WateringEngineWeather | null, nowMs = Date.now()) {
+  const check = activeSoilCheck(p, nowMs);
+  if (check?.until != null) return check.until;
+  const base = p.interval ?? baseDays(p);
+  const last = p.waterings.at(-1);
+  // The same interval the status uses, so the two never disagree.
+  const days = base != null && weather && usesWeather(p) ? applyWeatherModifier(base, weather) : base;
+  const schedule = days == null || last == null ? null : last + days * DAY;
+  // Dry soil can call for water before the schedule does, but never makes a late plant look on time.
+  return check ? Math.min(check.at, schedule ?? Infinity) : schedule;
+}
+
+/** Today's date minus the date the plant was due. Null unless it needs water now. */
+export function daysLate(p: Plant, weather: WateringEngineWeather | null, nowMs = Date.now()) {
+  if (status(p, weather, nowMs) !== 'water') return null;
+  const due = dueAt(p, weather, nowMs);
+  if (due === null) return 0;
+  // Count dates, not hours. UTC days are all 24 hours, so clock changes can't shift the count.
+  const day = (ms: number) => {
+    const date = new Date(ms);
+    return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY;
+  };
+  return Math.max(0, day(nowMs) - day(due));
+}
+
+const RANK = { water: 0, check_soil: 1, skip: 2 };
+/** Needs water first (latest at the top), then Check soil, then the rest. Within each, whichever is due soonest. */
+export function byUrgency(plants: Plant[], weather: WateringEngineWeather | null, nowMs = Date.now()) {
+  return plants
+    .map((p) => ({ p, rank: RANK[status(p, weather, nowMs)], due: dueAt(p, weather, nowMs) ?? Infinity }))
+    .sort(
+      (a, b) =>
+        a.rank - b.rank ||
+        (a.due === b.due ? 0 : a.due - b.due) ||
+        a.p.name.localeCompare(b.p.name),
+    )
+    .map(({ p }) => p);
 }
 
 // A watering logged by date keeps that date, even if the phone changes time zones.
@@ -192,4 +236,43 @@ export const saveSoilCheck = (id: string, soilCheck: Plant['soilCheck']) =>
     id,
     (p) => ({ ...p, soilCheck }),
     (_, plant) => plant,
+  );
+
+export type Change = { before: Plant; after: Plant };
+/** Change several plants in one transaction, so either all of them are saved or none. */
+const updateAll = (ids: string[], change: (p: Plant) => Plant) =>
+  transaction<Change[]>('readwrite', (store, done) => {
+    const changes: Change[] = [];
+    done(changes);
+    for (const id of ids) {
+      const req = store.get(id);
+      req.onsuccess = () => {
+        if (!req.result) {
+          store.transaction.abort();
+          return;
+        }
+        const after = change(req.result);
+        if (after !== req.result) store.put(after);
+        changes.push({ before: req.result, after });
+      };
+    }
+  });
+export const waterAll = (ids: string[], nowMs = Date.now()) => updateAll(ids, (p) => record(p, nowMs));
+export const checkSoil = (id: string, feel: SoilFeel) =>
+  updateAll([id], (p) => ({ ...p, soilCheck: { feel, at: Date.now() } }));
+
+/** Put back what a change did, and keep anything recorded since. */
+export function revert(p: Plant, { before, after }: Change): Plant {
+  const added = after.waterings.filter((t) => !before.waterings.includes(t));
+  const newer = p.waterings.some((t) => !after.waterings.includes(t));
+  return {
+    ...p,
+    waterings: p.waterings.filter((t) => !added.includes(t)),
+    soilCheck: newer || p.soilCheck?.at !== after.soilCheck?.at ? p.soilCheck : before.soilCheck,
+  };
+}
+export const undo = (changes: Change[]) =>
+  updateAll(
+    changes.map(({ after }) => after.id),
+    (p) => revert(p, changes.find(({ after }) => after.id === p.id)!),
   );
