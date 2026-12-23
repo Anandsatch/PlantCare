@@ -113,7 +113,7 @@ export function daysLate(p: Plant, weather: WateringEngineWeather | null, nowMs 
 }
 
 const RANK = { water: 0, check_soil: 1, skip: 2 };
-/** Needs water first (latest at the top), then Check soil, then Skip. Within each, whichever is due soonest. */
+/** Needs water first (latest at the top), then Check soil, then the rest. Within each, whichever is due soonest. */
 export function byUrgency(plants: Plant[], weather: WateringEngineWeather | null, nowMs = Date.now()) {
   return plants
     .map((p) => ({ p, rank: RANK[status(p, weather, nowMs)], due: dueAt(p, weather, nowMs) ?? Infinity }))
@@ -229,26 +229,50 @@ export const water = (id: string, day?: string) =>
   update(
     id,
     (p) => (day === undefined ? record(p, Date.now()) : recordPast(p, day)),
-    (before, plant) => ({ plant, before, added: plant.waterings.length > before.waterings.length }),
-  );
-/** Put back what `water` changed, and keep anything recorded since. */
-export function unrecord(p: Plant, before: Plant, after: Plant): Plant {
-  const added = after.waterings.filter((t) => !before.waterings.includes(t));
-  return {
-    ...p,
-    waterings: p.waterings.filter((t) => !added.includes(t)),
-    soilCheck: p.soilCheck ?? before.soilCheck,
-  };
-}
-export const undoWater = (before: Plant, after: Plant) =>
-  update(
-    after.id,
-    (p) => unrecord(p, before, after),
-    (_, plant) => plant,
+    (before, plant) => ({ plant, added: plant.waterings.length > before.waterings.length }),
   );
 export const saveSoilCheck = (id: string, soilCheck: Plant['soilCheck']) =>
   update(
     id,
     (p) => ({ ...p, soilCheck }),
     (_, plant) => plant,
+  );
+
+export type Change = { before: Plant; after: Plant };
+/** Change several plants in one transaction, so either all of them are saved or none. */
+const updateAll = (ids: string[], change: (p: Plant) => Plant) =>
+  transaction<Change[]>('readwrite', (store, done) => {
+    const changes: Change[] = [];
+    done(changes);
+    for (const id of ids) {
+      const req = store.get(id);
+      req.onsuccess = () => {
+        if (!req.result) {
+          store.transaction.abort();
+          return;
+        }
+        const after = change(req.result);
+        if (after !== req.result) store.put(after);
+        changes.push({ before: req.result, after });
+      };
+    }
+  });
+export const waterAll = (ids: string[], nowMs = Date.now()) => updateAll(ids, (p) => record(p, nowMs));
+export const checkSoil = (id: string, feel: SoilFeel) =>
+  updateAll([id], (p) => ({ ...p, soilCheck: { feel, at: Date.now() } }));
+
+/** Put back what a change did, and keep anything recorded since. */
+export function revert(p: Plant, { before, after }: Change): Plant {
+  const added = after.waterings.filter((t) => !before.waterings.includes(t));
+  const newer = p.waterings.some((t) => !after.waterings.includes(t));
+  return {
+    ...p,
+    waterings: p.waterings.filter((t) => !added.includes(t)),
+    soilCheck: newer || p.soilCheck?.at !== after.soilCheck?.at ? p.soilCheck : before.soilCheck,
+  };
+}
+export const undo = (changes: Change[]) =>
+  updateAll(
+    changes.map(({ after }) => after.id),
+    (p) => revert(p, changes.find(({ after }) => after.id === p.id)!),
   );

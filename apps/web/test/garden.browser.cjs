@@ -129,14 +129,14 @@ async function run() {
     await soil.getByText(/wooden stick/).waitFor();
     await take(page, 'soil');
     await answer(/^Damp/).click();
-    await chip.getByText('Skip').waitFor();
+    await chip.getByText('All set').waitFor();
     await page.getByText(/You found damp soil on .*Check again on/).waitFor();
     assert.equal(await soil.isVisible(), false);
     await take(page, 'soil-damp');
     await page.reload();
-    await chip.getByText('Skip').waitFor();
+    await chip.getByText('All set').waitFor();
     await page.locator('.back').click();
-    await page.locator('.row .chip.skip').waitFor();
+    await page.locator('#settled .row').waitFor();
     await page.locator('.row a').click();
     await page.getByText('Undo soil check').click();
     await ask.click();
@@ -168,7 +168,7 @@ async function run() {
     });
     await answer(/^Dry/).click();
     await answer('I watered it').dblclick();
-    await chip.getByText('Skip').waitFor();
+    await chip.getByText('All set').waitFor();
     assert.equal((await saved()).waterings.length, 1);
     assert.equal((await saved()).soilCheck, undefined);
     await page.locator('#water').click();
@@ -181,7 +181,7 @@ async function run() {
     await chip.getByText(/^Due .* Last watered /).waitFor();
     await take(page, 'due');
     await chip.getByRole('button', { name: 'I watered it' }).dblclick();
-    await chip.getByText('Skip').waitFor();
+    await chip.getByText('All set').waitFor();
     assert.equal((await saved()).waterings.length, 2);
     await saved({ waterings: [Date.now() - 11 * 86400000] });
     await page.reload();
@@ -190,7 +190,7 @@ async function run() {
     assert.equal(await soil.isVisible(), false);
     await page.getByText('Check the soil first').click();
     await answer(/^Damp/).click();
-    await chip.getByText('Skip').waitFor();
+    await chip.getByText('All set').waitFor();
     await saved({ waterings, soilCheck: undefined });
     await page.reload();
     assert.equal(await page.locator('#history li').count(), 1);
@@ -198,7 +198,7 @@ async function run() {
     await page.locator('.back').click();
     await page.locator('.row').waitFor();
     await take(page, 'list');
-    // Quick updates from the garden page, with two more plants to order.
+    // Quick updates from the garden page, with three more plants.
     const DAY = 86400000;
     const restore = await saved();
     await page.evaluate(
@@ -210,6 +210,7 @@ async function run() {
             const add = (id, name, ago) =>
               tx.objectStore('plants').put({ ...first, id, name, waterings: [Date.now() - ago * day] });
             add('zz-late', 'Zed <b>', 13);
+            add('zz-due', 'Basil', 11);
             add('zz-check', 'Alba', 6);
             tx.oncomplete = () => {
               open.result.close();
@@ -220,9 +221,11 @@ async function run() {
       [DAY, restore],
     );
     await page.reload();
-    const names = () => page.locator('.row h2').allTextContents();
+    const names = (section) => page.locator(section + ' .row h3').allTextContents();
     const row = (name) => page.locator('.row', { hasText: name });
-    const quick = (name) => row(name).getByRole('button', { name: /^Mark .* watered$/ });
+    const sheet = page.locator('#sheet');
+    const label = (name) => row(name).locator('button.chip');
+    const settle = () => page.waitForTimeout(600);
     const toast = page.locator('#undo');
     const entries = (id) =>
       page.evaluate(
@@ -238,51 +241,85 @@ async function run() {
           }),
         id,
       );
-    await row('Zed').getByText('Needs water · 3 days late').waitFor();
-    assert.deepEqual(await names(), ['Zed <b>', 'Alba', 'Fern & Fig']);
-    await page.locator('#due').getByText('1 plant needs water').waitFor();
-    await page.locator('#due').getByText('Zed <b> is 3 days late.').waitFor();
-    assert.ok((await quick('Zed').boundingBox()).height >= 44);
+    await label('Zed').getByText('Water · 3 days late').waitFor();
+    assert.deepEqual(await names('#watering'), ['Zed <b>', 'Basil']);
+    assert.deepEqual(await names('#checking'), ['Alba']);
+    assert.deepEqual(await names('#settled'), ['Fern & Fig']);
+    const due = page.locator('#due');
+    await due.getByText('2 plants need water').waitFor();
+    await due.getByText('Zed <b> is 3 days late. Basil is 1 day late.').waitFor();
+    assert.ok((await label('Zed').boundingBox()).height >= 44);
+    assert.equal(await label('Zed').getAttribute('aria-label'), 'Water · 3 days late, Zed <b>');
     await take(page, 'urgent');
-    // Rows move after a tap. The second tap must not log or open the plant that takes its place.
-    const spot = await quick('Zed').boundingBox();
-    await page.mouse.dblclick(spot.x + 20, spot.y + 20);
+    // One plant, from its label. Closing changes nothing.
+    await label('Zed').click();
+    await sheet.getByText(/^3 days late\. Due .* Last watered /).waitFor();
+    await take(page, 'sheet');
+    await sheet.getByRole('button', { name: 'Close' }).click();
+    await label('Zed').click();
+    await page.mouse.click(195, 20);
+    assert.equal(await sheet.isVisible(), false);
+    assert.equal((await entries('zz-late')).waterings.length, 1);
+    await label('Zed').click();
+    // The sheet closes and rows move. The second tap must not reach another plant.
+    await sheet.getByRole('button', { name: 'I watered it' }).dblclick();
     await toast.getByText('Zed <b> marked watered.').waitFor();
     assert.equal((await entries('zz-late')).waterings.length, 2);
-    assert.equal((await entries('zz-check')).waterings.length, 1);
+    assert.equal((await entries('zz-due')).waterings.length, 1);
     assert.equal((await saved()).waterings.length, restore.waterings.length);
     assert.equal(new URL(page.url()).hash.startsWith('#/plant'), false);
-    assert.equal((await names())[0], 'Alba');
-    assert.equal(await page.locator('#due').textContent(), '');
-    await page.waitForTimeout(600);
+    assert.deepEqual(await names('#watering'), ['Basil']);
+    await due.getByText('1 plant needs water').waitFor();
+    assert.equal(await due.getByRole('button').count(), 0);
+    await settle();
     await toast.getByRole('button', { name: 'Undo' }).click();
-    await row('Zed').getByText('Needs water · 3 days late').waitFor();
+    await label('Zed').waitFor();
     assert.equal((await entries('zz-late')).waterings.length, 1);
-    assert.equal((await names())[0], 'Zed <b>');
-    await page.waitForTimeout(600);
-    const label = row('Alba').getByRole('button', { name: 'Check soil' });
-    await label.click();
-    assert.equal(await label.getAttribute('aria-expanded'), 'true');
-    await take(page, 'garden-soil');
-    await label.click();
-    assert.equal(await page.locator('.row .soil').count(), 0);
-    await label.click();
-    await row('Alba').getByRole('button', { name: /^Damp/ }).click();
-    await toast.getByText(/Alba: damp soil\. Check again on/).waitFor();
-    await row('Alba').getByText('Skip').waitFor();
-    await page.waitForTimeout(600);
+    await settle();
+    // Every plant that needs water, and only those.
+    await due.getByRole('button', { name: 'I watered all 2' }).dblclick();
+    await toast.getByText('2 plants marked watered.').waitFor();
+    assert.equal(await page.locator('#watering').isVisible(), false);
+    assert.equal((await entries('zz-late')).waterings.length, 2);
+    assert.equal((await entries('zz-due')).waterings.length, 2);
+    assert.equal((await entries('zz-check')).waterings.length, 1);
+    await take(page, 'watered-all');
+    await settle();
     await toast.getByRole('button', { name: 'Undo' }).click();
-    await label.waitFor();
+    await due.getByText('2 plants need water').waitFor();
+    assert.equal((await entries('zz-due')).waterings.length, 1);
+    await settle();
+    // The soil question, one plant at a time.
+    await label('Alba').click();
+    await take(page, 'garden-soil');
+    await sheet.getByRole('button', { name: /^Damp/ }).click();
+    await toast.getByText(/Alba: damp soil\. Check again on/).waitFor();
+    assert.ok((await names('#settled')).includes('Alba'));
+    await settle();
+    await toast.getByRole('button', { name: 'Undo' }).click();
+    await label('Alba').waitFor();
     assert.equal((await entries('zz-check')).soilCheck, undefined);
-    await page.waitForTimeout(600);
+    await settle();
+    await label('Alba').click();
+    await sheet.getByRole('button', { name: /^Dry/ }).dblclick();
+    await sheet.getByText('Time to water').waitFor();
+    assert.equal((await entries('zz-check')).waterings.length, 1);
+    await settle();
+    await page.keyboard.press('Escape');
+    assert.deepEqual(await names('#watering'), ['Zed <b>', 'Basil', 'Alba']);
+    // If one plant can't be saved, none of them are.
     await page.evaluate(() => {
       window.realPut = IDBObjectStore.prototype.put;
-      IDBObjectStore.prototype.put = function () {
-        this.transaction.abort();
+      let count = 0;
+      IDBObjectStore.prototype.put = function (...args) {
+        if (++count === 2) this.transaction.abort();
+        else return window.realPut.apply(this, args);
       };
     });
-    await quick('Alba').click();
+    await due.getByRole('button', { name: 'I watered all 3' }).click();
     await toast.getByText(/Couldn’t save this change/).waitFor();
+    assert.equal((await entries('zz-late')).waterings.length, 1);
+    assert.equal((await names('#watering')).length, 3);
     await page.evaluate(
       () =>
         new Promise((resolve) => {
@@ -291,6 +328,7 @@ async function run() {
           open.onsuccess = () => {
             const tx = open.result.transaction('plants', 'readwrite');
             tx.objectStore('plants').delete('zz-late');
+            tx.objectStore('plants').delete('zz-due');
             tx.objectStore('plants').delete('zz-check');
             tx.oncomplete = () => {
               open.result.close();
@@ -316,7 +354,7 @@ async function run() {
       .locator('#notice')
       .getByText(/Offline/)
       .waitFor();
-    await page.locator('#verdict').getByText('Skip').waitFor();
+    await page.locator('#verdict').getByText('All set').waitFor();
     assert.equal(await page.locator('#history li').count(), 1);
     await page.locator('.back').click();
     await page.locator('a[href="#/add"]').click();

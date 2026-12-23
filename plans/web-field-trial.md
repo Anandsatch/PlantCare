@@ -16,7 +16,7 @@ Use one line per calendar day, including missed days. Record what actually happe
 |---|---|---|---|---|---|
 | Example only | Yes | Check soil, answered Damp, skipped | Yes | Cold launch passed | Test build, Wi-Fi |
 
-- Days 1–3. Confirm manual entry, “Identify from photo” with both photo inputs, marking a plant watered from the garden page and undoing it, a manual correction and one deliberate double tap on Mark watered. Check that only one event appears.
+- Days 1–3. Confirm manual entry, “Identify from photo” with both photo inputs, marking one plant and then all plants watered from the garden page, undoing each, a manual correction and one deliberate double tap on Mark watered. Check that only one event appears.
 - Days 4–6. Allow location once, confirm the area, then deny permission and search by ZIP and by a town name that several states share. Change and clear the area. Compare the indoor schedule against the outdoor plant.
 - Any day a plant shows Check soil. Answer the question, then note whether the soil really was ready on the recheck date. Too early or too late both matter, because the wait times are guesses.
 - Days 7–9. Log a missed watering offline, check for duplicates and verify the weekly ledger, a return to service and another cold launch. Compare saved counts.

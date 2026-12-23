@@ -7,8 +7,8 @@ import {
   pastTime,
   record,
   recordPast,
+  revert,
   status,
-  unrecord,
   week,
   type Plant,
   type SoilFeel,
@@ -198,10 +198,15 @@ test('the garden is ordered by urgency', () => {
   ]);
   expect(list[0].name).toBe('Skip');
 });
-test('undoing a watering restores the soil check and keeps newer entries', () => {
+test('undo restores what changed and keeps newer entries', () => {
   const before = checked('dry', 5 * day);
   const after = record(before, 6 * day);
-  expect(unrecord(after, before, after)).toEqual(before);
+  expect(revert(after, { before, after })).toEqual(before);
   const newer = record(after, 7 * day);
-  expect(unrecord(newer, before, after).waterings).toEqual([0, 7 * day]);
+  expect(revert(newer, { before, after }).waterings).toEqual([0, 7 * day]);
+  // The old dry check must not make a plant watered since then look thirsty.
+  expect(revert(newer, { before, after }).soilCheck).toBeUndefined();
+  const damp = checked('damp', 8 * day);
+  expect(revert(damp, { before: plant, after: damp }).soilCheck).toBeUndefined();
+  expect(revert(checked('wet', 9 * day), { before: plant, after: damp }).soilCheck?.feel).toBe('wet');
 });

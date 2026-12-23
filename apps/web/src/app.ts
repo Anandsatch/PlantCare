@@ -4,6 +4,7 @@ import {
   byUrgency,
   canonical,
   catalog,
+  checkSoil,
   daysLate,
   dueAt,
   localDay,
@@ -12,11 +13,13 @@ import {
   savePlant,
   saveSoilCheck,
   status,
-  undoWater,
+  undo,
   usesWeather,
   water,
+  waterAll,
   wateringDay,
   week,
+  type Change,
   type Plant,
   type SoilFeel,
 } from './garden';
@@ -30,7 +33,7 @@ const weatherButton = el('weather');
 const drop = 'M12 2C10 6 5 10 5 15a7 7 0 0 0 14 0C19 10 14 6 12 2Z';
 const signs = {
   water: [drop, 'Water today'],
-  skip: ['M4 20L15 9M6 17C2 7 9 5 21 3 20 13 16 22 6 17Z', 'Skip'],
+  skip: ['M4 20L15 9M6 17C2 7 9 5 21 3 20 13 16 22 6 17Z', 'All set'],
   check_soil: [
     'M3 17h18M4 20h16M8 13V7a2 2 0 0 1 4 0v3-6a2 2 0 0 1 4 0v7l2-2c2-1 4 1 2 3l-2 2H8Z',
     'Check soil',
@@ -93,12 +96,13 @@ function photo(plant: Plant) {
   return '<img alt="" src="' + url + '">';
 }
 const lateLabel = (days: number) => days + (days === 1 ? ' day late' : ' days late');
-function care(plant: Plant, tappable = false) {
+/** `buttons` lists the states whose label can be tapped. */
+function care(plant: Plant, buttons: (keyof typeof signs)[] = []) {
   const state = status(plant, getWeather());
   const late = daysLate(plant, getWeather());
   const [path, sign] = signs[state];
-  const label = late ? 'Needs water · ' + lateLabel(late) : sign;
-  const button = tappable && state === 'check_soil';
+  const label = late ? 'Water · ' + lateLabel(late) : sign;
+  const button = buttons.includes(state);
   return (
     (button ? '<button type="button"' : '<span') +
     ' class="chip ' +
@@ -160,16 +164,22 @@ function last(plant: Plant) {
 }
 function dueCard(plant: Plant) {
   const late = daysLate(plant, getWeather());
-  const due = dueAt(plant, getWeather());
   return (
     '<div class="due-card">' +
     dropIcon +
     '<div><h2>' +
     (late ? 'Needs water, ' + lateLabel(late) : 'Water today') +
     '</h2><p>' +
-    (late && due !== null ? 'Due ' + dateLabel(new Date(due)) + '. ' : '') +
+    dueText(plant) +
+    '</p></div><button type="button" class="primary" data-act="watered">I watered it</button></div>'
+  );
+}
+function dueText(plant: Plant) {
+  const due = dueAt(plant, getWeather());
+  return (
+    (daysLate(plant, getWeather()) && due !== null ? 'Due ' + dateLabel(new Date(due)) + '. ' : '') +
     last(plant) +
-    '.</p></div><button type="button" class="primary" data-act="watered">I watered it</button></div>'
+    '.'
   );
 }
 function home() {
@@ -188,9 +198,15 @@ function home() {
     return;
   }
   app.innerHTML =
-    heading + '<div id="due" role="status"></div><div class="plants"></div>' + checkLink + '<div id="undo" role="status"></div>';
-  const list = app.querySelector<HTMLElement>('.plants')!;
+    heading +
+    '<section id="watering"><div id="due" role="status"></div><div class="plants"></div></section>' +
+    '<section id="checking"><h2>Check the soil</h2><div class="plants"></div></section>' +
+    '<section id="settled"><h2>All set</h2><div class="plants"></div></section>' +
+    checkLink +
+    '<div id="undo" role="status"></div><dialog id="sheet" aria-labelledby="sheetTitle"></dialog>';
+  const sections = { water: el('watering'), check_soil: el('checking'), skip: el('settled') };
   const toast = el('undo');
+  const sheet = el<HTMLDialogElement>('sheet');
   const rows = new Map(
     plants.map((p) => {
       const row = document.createElement('div');
@@ -198,133 +214,175 @@ function home() {
       row.dataset.id = p.id;
       row.innerHTML =
         photo(p) +
-        '<div><h2><a href="#/plant/' +
+        '<div><h3><a href="#/plant/' +
         p.id +
         '">' +
         escaped(p.name) +
-        '</a></h2><span class="species">' +
+        '</a></h3><span class="species">' +
         escaped(p.label) +
-        '</span><small></small></div><div class="actions"><span class="state"></span>' +
-        '<button type="button" class="quick" data-act="water" aria-label="Mark ' +
-        escaped(p.name) +
-        ' watered">Mark watered</button></div>';
+        '</span><small></small></div><div class="state"></div>';
       return [p.id, row];
     }),
   );
-  let asking = '';
   let order = '';
   let busy = false;
   let quietUntil = 0;
-  let undo: (() => Promise<Plant>) | null = null;
+  let undoable: Change[] = [];
+  let chosen = '';
+  const due = () => byUrgency(plants, getWeather()).filter((p) => daysLate(p, getWeather()) !== null);
 
-  function ask(id: string) {
-    app.querySelector('.row .soil')?.remove();
-    asking = asking === id ? '' : id;
-    if (asking) {
-      say('');
-      const panel = document.createElement('div');
-      panel.className = 'soil';
-      panel.innerHTML = soilQuestion;
-      rows.get(id)!.append(panel);
-      panel.querySelector('h2')!.focus({ preventScroll: true });
-      panel.scrollIntoView({ block: 'nearest' });
-    }
-    renderCare();
+  function say(message: string, changes: Change[] = []) {
+    undoable = changes;
+    toast.innerHTML = '<span></span>' + (changes.length ? '<button type="button" class="plain">Undo</button>' : '');
+    toast.firstElementChild!.textContent = message;
   }
-  function say(message: string, action: typeof undo = null) {
-    undo = action;
-    toast.innerHTML = !message ? '' : '<span></span>' + (action ? '<button type="button" class="plain">Undo</button>' : '');
-    if (message) toast.firstElementChild!.textContent = message;
+  /** Choices slide up from the bottom, within reach of a thumb. */
+  function show(p: Plant, step: 'water' | 'soil' | 'dry') {
+    chosen = p.id;
+    const late = daysLate(p, getWeather());
+    const watered = '<button type="button" class="primary" data-act="water">I watered it</button>';
+    const error = '<p class="error" role="alert"></p>';
+    sheet.innerHTML =
+      '<div class="bar"><h2 id="sheetTitle" tabindex="-1">' +
+      escaped(p.name) +
+      '</h2><button type="button" class="plain" data-act="close">Close</button></div><div class="soil">' +
+      (step === 'soil'
+        ? soilQuestion + '<button type="button" class="plain" data-act="water">I already watered it</button>'
+        : step === 'dry'
+          ? '<h3>Time to water</h3><p>Water until it drains, then tap below.</p>' + watered + error
+          : '<p>' +
+            (late ? '<strong>' + lateLabel(late) + '.</strong> ' : '') +
+            escaped(dueText(p)) +
+            '</p>' +
+            watered +
+            (activeSoilCheck(p)
+              ? ''
+              : '<button type="button" class="answer" data-act="soil">Check the soil first</button>') +
+            error) +
+      '</div>';
+    if (!sheet.open) sheet.showModal();
+    sheet.querySelector('h2')!.focus({ preventScroll: true });
   }
-  // Rows move after a change. Ignore a double tap, so it can't land on another plant.
-  app.onclick = (event) => {
-    if (Date.now() < quietUntil && (event.target as Element).closest('.row, #undo')) event.preventDefault();
-  };
-  async function change(task: () => Promise<Plant>, done: (p: Plant) => void) {
+  async function change(task: () => Promise<Change[]>, done: (changes: Change[]) => void) {
     if (busy || Date.now() < quietUntil) return;
     busy = true;
     try {
-      const saved = await task();
-      if (!list.isConnected) return;
-      plants = plants.map((p) => (p.id === saved.id ? saved : p));
+      const changes = await task();
+      if (!sheet.isConnected) return;
+      const saved = new Map(changes.map(({ after }) => [after.id, after]));
+      plants = plants.map((p) => saved.get(p.id) ?? p);
       quietUntil = Date.now() + 500;
-      if (asking) ask(asking);
-      done(saved);
+      done(changes);
       renderCare();
     } catch {
-      if (list.isConnected) say('Couldn’t save this change. Check storage and try again.');
+      if (!sheet.isConnected) return;
+      const message = 'Couldn’t save this change. Check storage and try again.';
+      if (sheet.open) sheet.querySelector('.error')!.textContent = message;
+      else say(message);
     } finally {
       busy = false;
     }
   }
+  const markWatered = (ids: string[]) =>
+    change(
+      () => waterAll(ids),
+      (changes) => {
+        sheet.close();
+        const name = changes[0].after.name;
+        const added = changes.filter(({ before, after }) => after.waterings.length > before.waterings.length);
+        if (!added.length) say(name + ' was already logged just now.');
+        else say((changes.length > 1 ? changes.length + ' plants' : name) + ' marked watered.', changes);
+      },
+    );
   toast.onclick = (event) => {
-    const action = undo;
-    if (action && (event.target as Element).closest('button'))
-      void change(action, (p) => say(p.name + ' is back as it was.'));
+    const changes = undoable;
+    if (changes.length && (event.target as Element).closest('button'))
+      void change(
+        () => undo(changes),
+        () => say(changes.length > 1 ? 'Undone for ' + changes.length + ' plants.' : changes[0].after.name + ' is back as it was.'),
+      );
   };
-  list.onclick = (event) => {
+  sheet.onclick = (event) => {
     const target = (event.target as Element).closest('button');
-    const id = target?.closest<HTMLElement>('.row')?.dataset.id;
+    const { act, feel } = target?.dataset ?? {};
+    const p = plants.find((item) => item.id === chosen);
+    // A tap outside the sheet lands on the dialog itself.
+    if (event.target === sheet || act === 'close') return sheet.close();
+    if (!p || busy || Date.now() < quietUntil) return;
+    if (act === 'water') void markWatered([p.id]);
+    else if (act === 'soil') {
+      show(p, 'soil');
+      // The answers replace the buttons that were tapped.
+      quietUntil = Date.now() + 500;
+    } else if (feel)
+      void change(
+        () => checkSoil(p.id, feel as SoilFeel),
+        (changes) => {
+          const saved = changes[0].after;
+          if (feel === 'dry') show(saved, 'dry');
+          else sheet.close();
+          say(p.name + ': ' + feel + ' soil.' + (feel === 'dry' ? '' : ' Check again ' + recheckDay(saved) + '.'), changes);
+        },
+      );
+  };
+  app.onclick = (event) => {
+    const target = event.target as Element;
+    // Rows move after a change. Ignore a double tap, so it can't land on another plant.
+    if (busy || Date.now() < quietUntil) {
+      if (target.closest('.row')) event.preventDefault();
+      return;
+    }
+    if (target.closest('[data-all]')) return void markWatered(due().map((p) => p.id));
+    const id = target.closest('.chip') && target.closest<HTMLElement>('.row')?.dataset.id;
     const p = plants.find((item) => item.id === id);
-    if (!target || !p || busy || Date.now() < quietUntil) return;
-    const feel = target.dataset.feel as SoilFeel | undefined;
-    if (feel) {
-      void change(
-        () => saveSoilCheck(p.id, { feel, at: Date.now() }),
-        (saved) =>
-          say(
-            p.name + ': ' + (feel === 'dry' ? 'dry soil, so it needs water.' : feel + ' soil. Check again ' + recheckDay(saved) + '.'),
-            () => saveSoilCheck(p.id, p.soilCheck),
-          ),
-      );
-    } else if (target.dataset.act === 'water') {
-      let result: Awaited<ReturnType<typeof water>>;
-      void change(
-        async () => (result = await water(p.id)).plant,
-        () =>
-          result.added
-            ? say(p.name + ' marked watered.', () => undoWater(result.before, result.plant))
-            : say(p.name + ' was already logged just now.'),
-      );
-    } else ask(p.id);
+    if (p) show(p, status(p, getWeather()) === 'water' ? 'water' : 'soil');
   };
   cleanup = () => {
     app.onclick = null;
   };
   renderCare = () => {
     const weather = getWeather();
-    const sorted = byUrgency(plants, weather);
-    for (const p of sorted) {
-      const row = rows.get(p.id)!;
-      const state = row.querySelector<HTMLElement>('.state')!;
-      const chip = care(p, true);
+    const sorted = byUrgency(plants, weather).map((p) => ({ p, state: status(p, weather), row: rows.get(p.id)! }));
+    for (const { p, state, row } of sorted) {
+      const label = row.querySelector<HTMLElement>('.state')!;
+      // The All set heading says enough for its plants.
+      const chip = state === 'skip' ? '' : care(p, ['water', 'check_soil']);
       // A refresh runs every minute. Leave unchanged parts alone to keep focus in place.
-      if (state.dataset.html !== chip) state.innerHTML = state.dataset.html = chip;
-      state.querySelector('button')?.setAttribute('aria-expanded', String(asking === p.id));
+      if (label.dataset.html !== chip) {
+        label.innerHTML = label.dataset.html = chip;
+        const button = label.querySelector('button');
+        button?.setAttribute('aria-haspopup', 'dialog');
+        button?.setAttribute('aria-label', button.textContent + ', ' + p.name);
+      }
       row.querySelector('small')!.textContent = last(p);
-      row.querySelector('.quick')!.classList.toggle('needed', status(p, weather) === 'water');
-      if (asking === p.id && status(p, weather) !== 'check_soil') ask(p.id);
     }
-    const next = sorted.map((p) => p.id).join();
+    const next = sorted.map(({ p, state }) => state + p.id).join();
     if (next !== order) {
       order = next;
       const focused = document.activeElement;
-      list.append(...sorted.map((p) => rows.get(p.id)!));
-      if (focused instanceof HTMLElement && list.contains(focused)) focused.focus({ preventScroll: true });
+      for (const [state, section] of Object.entries(sections)) {
+        const members = sorted.filter((item) => item.state === state);
+        section.hidden = !members.length;
+        section.querySelector('.plants')!.append(...members.map(({ row }) => row));
+      }
+      if (focused instanceof HTMLElement && focused.closest('.row')) focused.focus({ preventScroll: true });
     }
-    const due = sorted.filter((p) => daysLate(p, weather) !== null);
+    const thirsty = due();
     const line = (p: Plant) => {
       const late = daysLate(p, weather);
       return p.name + (late ? ' is ' + lateLabel(late) : ' is due today') + '.';
     };
-    const banner = !due.length
+    const banner = !thirsty.length
       ? ''
       : dropIcon +
-        '<div><strong>' +
-        (due.length === 1 ? '1 plant needs water' : due.length + ' plants need water') +
-        '</strong><p>' +
-        escaped(due.length > 2 ? line(due[0]) + ' The most urgent are first.' : due.map(line).join(' ')) +
-        '</p></div>';
+        '<div><h2>' +
+        (thirsty.length === 1 ? '1 plant needs water' : thirsty.length + ' plants need water') +
+        '</h2><p>' +
+        escaped(thirsty.length < 3 ? thirsty.map(line).join(' ') : daysLate(thirsty[0], weather) ? line(thirsty[0]) : 'All due today.') +
+        '</p></div>' +
+        (thirsty.length > 1
+          ? '<button type="button" class="primary" data-all>I watered all ' + thirsty.length + '</button>'
+          : '');
     if (el('due').dataset.html !== banner) el('due').innerHTML = el('due').dataset.html = banner;
   };
   renderCare();
@@ -574,7 +632,7 @@ function detail(initial: Plant) {
     const state = status(p, getWeather());
     const check = activeSoilCheck(p);
     // A refresh runs every minute. Leave unchanged parts alone to keep focus in place.
-    const chip = state === 'water' && panel !== 'dry' ? dueCard(p) : care(p, true);
+    const chip = state === 'water' && panel !== 'dry' ? dueCard(p) : care(p, ['check_soil']);
     if (chip !== shown) {
       verdict.innerHTML = shown = chip;
       verdict.querySelector('button.chip')?.setAttribute('aria-expanded', String(panel !== 'closed'));
