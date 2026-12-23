@@ -1,5 +1,9 @@
 import { SPECIES_CATALOG } from '../../mobile/src/screens/speciesCatalog';
-import { computeWateringStatus, type WateringEngineWeather } from '../../mobile/src/watering/engine';
+import {
+  applyWeatherModifier,
+  computeWateringStatus,
+  type WateringEngineWeather,
+} from '../../mobile/src/watering/engine';
 import { getIntervalDays } from '../../mobile/src/watering/species';
 
 export type SoilFeel = 'dry' | 'damp' | 'wet';
@@ -80,6 +84,46 @@ export function status(p: Plant, weather: WateringEngineWeather | null, nowMs = 
     nowMs,
     weather,
   });
+}
+
+/** When the plant next needs a look, or when it first needed water. Null without a schedule to count from. */
+export function dueAt(p: Plant, weather: WateringEngineWeather | null, nowMs = Date.now()) {
+  const check = activeSoilCheck(p, nowMs);
+  if (check?.until != null) return check.until;
+  const base = p.interval ?? baseDays(p);
+  const last = p.waterings.at(-1);
+  // The same interval the status uses, so the two never disagree.
+  const days = base != null && weather && usesWeather(p) ? applyWeatherModifier(base, weather) : base;
+  const schedule = days == null || last == null ? null : last + days * DAY;
+  // Dry soil can call for water before the schedule does, but never makes a late plant look on time.
+  return check ? Math.min(check.at, schedule ?? Infinity) : schedule;
+}
+
+/** Today's date minus the date the plant was due. Null unless it needs water now. */
+export function daysLate(p: Plant, weather: WateringEngineWeather | null, nowMs = Date.now()) {
+  if (status(p, weather, nowMs) !== 'water') return null;
+  const due = dueAt(p, weather, nowMs);
+  if (due === null) return 0;
+  // Count dates, not hours. UTC days are all 24 hours, so clock changes can't shift the count.
+  const day = (ms: number) => {
+    const date = new Date(ms);
+    return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY;
+  };
+  return Math.max(0, day(nowMs) - day(due));
+}
+
+const RANK = { water: 0, check_soil: 1, skip: 2 };
+/** Needs water first (latest at the top), then Check soil, then Skip. Within each, whichever is due soonest. */
+export function byUrgency(plants: Plant[], weather: WateringEngineWeather | null, nowMs = Date.now()) {
+  return plants
+    .map((p) => ({ p, rank: RANK[status(p, weather, nowMs)], due: dueAt(p, weather, nowMs) ?? Infinity }))
+    .sort(
+      (a, b) =>
+        a.rank - b.rank ||
+        (a.due === b.due ? 0 : a.due - b.due) ||
+        a.p.name.localeCompare(b.p.name),
+    )
+    .map(({ p }) => p);
 }
 
 // A watering logged by date keeps that date, even if the phone changes time zones.
@@ -185,7 +229,22 @@ export const water = (id: string, day?: string) =>
   update(
     id,
     (p) => (day === undefined ? record(p, Date.now()) : recordPast(p, day)),
-    (before, plant) => ({ plant, added: plant.waterings.length > before.waterings.length }),
+    (before, plant) => ({ plant, before, added: plant.waterings.length > before.waterings.length }),
+  );
+/** Put back what `water` changed, and keep anything recorded since. */
+export function unrecord(p: Plant, before: Plant, after: Plant): Plant {
+  const added = after.waterings.filter((t) => !before.waterings.includes(t));
+  return {
+    ...p,
+    waterings: p.waterings.filter((t) => !added.includes(t)),
+    soilCheck: p.soilCheck ?? before.soilCheck,
+  };
+}
+export const undoWater = (before: Plant, after: Plant) =>
+  update(
+    after.id,
+    (p) => unrecord(p, before, after),
+    (_, plant) => plant,
   );
 export const saveSoilCheck = (id: string, soilCheck: Plant['soilCheck']) =>
   update(

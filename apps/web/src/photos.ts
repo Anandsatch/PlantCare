@@ -6,8 +6,8 @@ type Options = {
   onPreparing?: (busy: boolean) => void;
   onPhoto?: (blob: Blob | null) => void;
   onSpecies?: (slug: string, label: string) => void;
-  /** True while the user has their own species choice. A match is then offered, not applied. */
-  hasManualSpecies?: () => boolean;
+  /** Where to show the identify result. Defaults to the photo area. */
+  results?: HTMLElement;
   onClose: () => void;
 };
 
@@ -262,6 +262,8 @@ export function mountPhotos(host: HTMLElement, options: Options) {
   feedback.className = 'pc-finding';
   feedback.setAttribute('role', 'status');
   feedback.setAttribute('aria-live', 'polite');
+  // Photo problems stay by the photo. A species match shows by the species list, where it was asked for.
+  const answer = options.results ? element('div') : feedback;
   const note = element('p');
   note.className = 'pc-photo-note';
   const controls = element('div');
@@ -273,23 +275,29 @@ export function mountPhotos(host: HTMLElement, options: Options) {
   let pending: AbortController | null = null;
   let preparing = false;
   let analyzed = false;
-  let manual = false;
   const camera = input(true);
   const library = input(false);
   const capture = button('Take photo', () => camera.click());
   const select = button('Choose photo', () => library.click());
   const remove = button('Remove', () => setPhoto(null));
   remove.className = 'pc-photo-link';
-  const run = button(identify ? 'Identify plant' : 'Check plant health', check);
+  const run = button('Check plant health', check);
   run.className = 'pc-photo-primary';
   const cancel = button('Cancel check', () => {
     resetRequest();
-    feedback.textContent = 'Check canceled.';
+    answer.textContent = 'Check canceled.';
     update();
   });
   pickers.append(capture, select, remove);
   controls.append(run, cancel);
-  root.append(camera, library, image, pickers, note, controls, feedback);
+  root.append(camera, library, image, pickers, note);
+  if (options.results) {
+    answer.className = 'pc-finding';
+    answer.setAttribute('role', 'status');
+    root.append(feedback);
+    options.results.className = 'pc-photo';
+    options.results.replaceChildren(answer, controls);
+  } else root.append(controls, feedback);
   if (!identify) {
     const done = button('Done', options.onClose);
     done.className = 'pc-photo-link';
@@ -306,7 +314,7 @@ export function mountPhotos(host: HTMLElement, options: Options) {
     capture.textContent = photo ? 'Retake' : 'Take photo';
     select.textContent = photo ? 'Replace' : 'Choose photo';
     remove.hidden = !photo;
-    run.hidden = !photo || !!pending || analyzed;
+    run.hidden = identify || !photo || !!pending || analyzed;
     run.disabled = preparing || !navigator.onLine;
     cancel.hidden = !pending;
     controls.hidden = run.hidden && cancel.hidden;
@@ -315,7 +323,7 @@ export function mountPhotos(host: HTMLElement, options: Options) {
         ? 'Offline. Save manually or reconnect to identify.'
         : 'Reconnect to check the photo.'
       : identify
-        ? 'Taking or choosing a photo sends a resized copy to OpenRouter for species detection. You can also choose a species manually.'
+        ? 'Upload a photo and we can identify the plant for you. Just choose “Identify from photo” under Species.'
         : !photo
           ? 'Show the affected area in even light. This check won’t change your garden.'
           : 'Only the resized photo goes to the AI service when you start a check.';
@@ -327,6 +335,7 @@ export function mountPhotos(host: HTMLElement, options: Options) {
     pending = null;
     preparing = false;
     feedback.replaceChildren();
+    answer.replaceChildren();
   }
 
   function setPhoto(next: Blob | null) {
@@ -364,7 +373,6 @@ export function mountPhotos(host: HTMLElement, options: Options) {
       resetRequest();
       const current = revision;
       preparing = true;
-      manual = false;
       analyzed = false;
       feedback.textContent = 'Preparing photo…';
       update();
@@ -372,7 +380,6 @@ export function mountPhotos(host: HTMLElement, options: Options) {
         const next = await preparePhoto(file);
         if (current !== revision) return;
         setPhoto(next);
-        if (identify && !manual && navigator.onLine) void check();
       } catch (error) {
         if (current !== revision) return;
         preparing = false;
@@ -389,19 +396,19 @@ export function mountPhotos(host: HTMLElement, options: Options) {
     if (!photo || pending || preparing || !navigator.onLine || analyzed) return;
     const controller = new AbortController();
     pending = controller;
-    feedback.textContent = identify ? 'Identifying species…' : 'Looking closely…';
+    answer.textContent = identify ? 'Identifying species…' : 'Looking closely…';
     update();
     try {
       const finding = await analyzePhoto(options.mode, photo, controller.signal);
       if (controller.signal.aborted) return;
-      feedback.replaceChildren(element('h3', finding.heading), element('p', finding.detail));
+      answer.replaceChildren(element('h3', finding.heading), element('p', finding.detail));
       if (finding.steps) {
         const list = element('ol');
         for (const step of finding.steps) list.append(element('li', step));
-        feedback.append(list);
+        answer.append(list);
       }
       const match = finding.species;
-      if (identify && match && options.onSpecies && !finding.tentative && !options.hasManualSpecies?.()) {
+      if (identify && match && options.onSpecies && !finding.tentative) {
         options.onSpecies(match.slug, match.label);
       } else if (identify && match && options.onSpecies) {
         const use = button('Use this species', () => {
@@ -409,18 +416,18 @@ export function mountPhotos(host: HTMLElement, options: Options) {
           use.textContent = 'Species selected';
           use.disabled = true;
         });
-        feedback.append(use);
+        answer.append(use);
       }
       analyzed = true;
     } catch (error) {
       if (!controller.signal.aborted) {
-        feedback.textContent = error instanceof PhotoError ? error.message : unavailable;
+        answer.textContent = error instanceof PhotoError ? error.message : unavailable;
         if (error instanceof PhotoError && error.signIn) {
           if (identify)
-            feedback.append(
+            answer.append(
               element('p', 'Signing in reloads the app. Save this plant first to keep what you entered.'),
             );
-          feedback.append(signInLink());
+          answer.append(signInLink());
         }
       }
     } finally {
@@ -433,21 +440,17 @@ export function mountPhotos(host: HTMLElement, options: Options) {
 
   return {
     autodetect() {
-      manual = false;
       if (preparing || pending) return;
       if (!photo || !navigator.onLine) {
-        feedback.textContent = !navigator.onLine
-          ? 'Reconnect to identify a plant, or choose a species manually.'
-          : 'Take a photo or choose one from your library to detect the species.';
-        capture.focus({ preventScroll: true });
-        pickers.scrollIntoView({ block: 'center' });
+        answer.textContent = !navigator.onLine
+          ? 'Reconnect to identify the plant, or choose the species yourself.'
+          : 'Add a photo above first, then choose this again.';
         return;
       }
       analyzed = false;
       void check();
     },
     keepManualSelection() {
-      manual = true;
       if (preparing) return;
       resetRequest();
       update();
@@ -458,6 +461,7 @@ export function mountPhotos(host: HTMLElement, options: Options) {
       window.removeEventListener('online', update);
       window.removeEventListener('offline', update);
       root.remove();
+      options.results?.replaceChildren();
     },
   };
 }

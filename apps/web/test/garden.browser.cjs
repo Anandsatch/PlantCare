@@ -137,7 +137,7 @@ async function run() {
     await chip.getByText('Skip').waitFor();
     await page.locator('.back').click();
     await page.locator('.row .chip.skip').waitFor();
-    await page.locator('.row').click();
+    await page.locator('.row a').click();
     await page.getByText('Undo soil check').click();
     await ask.click();
     await answer(/^Wet/).click();
@@ -177,8 +177,14 @@ async function run() {
     const { waterings } = await saved();
     await saved({ waterings: [Date.now() - 11 * 86400000] });
     await page.reload();
-    await chip.getByText('Water today').waitFor();
+    await chip.getByText('Needs water, 1 day late').waitFor();
+    await chip.getByText(/^Due .* Last watered /).waitFor();
     await take(page, 'due');
+    await chip.getByRole('button', { name: 'I watered it' }).dblclick();
+    await chip.getByText('Skip').waitFor();
+    assert.equal((await saved()).waterings.length, 2);
+    await saved({ waterings: [Date.now() - 11 * 86400000] });
+    await page.reload();
     await page.getByText('Check the soil first').click();
     await page.getByText('Close soil check').click();
     assert.equal(await soil.isVisible(), false);
@@ -192,6 +198,109 @@ async function run() {
     await page.locator('.back').click();
     await page.locator('.row').waitFor();
     await take(page, 'list');
+    // Quick updates from the garden page, with two more plants to order.
+    const DAY = 86400000;
+    const restore = await saved();
+    await page.evaluate(
+      ([day, first]) =>
+        new Promise((resolve) => {
+          const open = indexedDB.open('plantcare-web', 1);
+          open.onsuccess = () => {
+            const tx = open.result.transaction('plants', 'readwrite');
+            const add = (id, name, ago) =>
+              tx.objectStore('plants').put({ ...first, id, name, waterings: [Date.now() - ago * day] });
+            add('zz-late', 'Zed <b>', 13);
+            add('zz-check', 'Alba', 6);
+            tx.oncomplete = () => {
+              open.result.close();
+              resolve();
+            };
+          };
+        }),
+      [DAY, restore],
+    );
+    await page.reload();
+    const names = () => page.locator('.row h2').allTextContents();
+    const row = (name) => page.locator('.row', { hasText: name });
+    const quick = (name) => row(name).getByRole('button', { name: /^Mark .* watered$/ });
+    const toast = page.locator('#undo');
+    const entries = (id) =>
+      page.evaluate(
+        (id) =>
+          new Promise((resolve) => {
+            const open = indexedDB.open('plantcare-web', 1);
+            open.onsuccess = () => {
+              open.result.transaction('plants').objectStore('plants').get(id).onsuccess = (event) => {
+                open.result.close();
+                resolve(event.target.result);
+              };
+            };
+          }),
+        id,
+      );
+    await row('Zed').getByText('Needs water · 3 days late').waitFor();
+    assert.deepEqual(await names(), ['Zed <b>', 'Alba', 'Fern & Fig']);
+    await page.locator('#due').getByText('1 plant needs water').waitFor();
+    await page.locator('#due').getByText('Zed <b> is 3 days late.').waitFor();
+    assert.ok((await quick('Zed').boundingBox()).height >= 44);
+    await take(page, 'urgent');
+    // Rows move after a tap. The second tap must not log or open the plant that takes its place.
+    const spot = await quick('Zed').boundingBox();
+    await page.mouse.dblclick(spot.x + 20, spot.y + 20);
+    await toast.getByText('Zed <b> marked watered.').waitFor();
+    assert.equal((await entries('zz-late')).waterings.length, 2);
+    assert.equal((await entries('zz-check')).waterings.length, 1);
+    assert.equal((await saved()).waterings.length, restore.waterings.length);
+    assert.equal(new URL(page.url()).hash.startsWith('#/plant'), false);
+    assert.equal((await names())[0], 'Alba');
+    assert.equal(await page.locator('#due').textContent(), '');
+    await page.waitForTimeout(600);
+    await toast.getByRole('button', { name: 'Undo' }).click();
+    await row('Zed').getByText('Needs water · 3 days late').waitFor();
+    assert.equal((await entries('zz-late')).waterings.length, 1);
+    assert.equal((await names())[0], 'Zed <b>');
+    await page.waitForTimeout(600);
+    const label = row('Alba').getByRole('button', { name: 'Check soil' });
+    await label.click();
+    assert.equal(await label.getAttribute('aria-expanded'), 'true');
+    await take(page, 'garden-soil');
+    await label.click();
+    assert.equal(await page.locator('.row .soil').count(), 0);
+    await label.click();
+    await row('Alba').getByRole('button', { name: /^Damp/ }).click();
+    await toast.getByText(/Alba: damp soil\. Check again on/).waitFor();
+    await row('Alba').getByText('Skip').waitFor();
+    await page.waitForTimeout(600);
+    await toast.getByRole('button', { name: 'Undo' }).click();
+    await label.waitFor();
+    assert.equal((await entries('zz-check')).soilCheck, undefined);
+    await page.waitForTimeout(600);
+    await page.evaluate(() => {
+      window.realPut = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function () {
+        this.transaction.abort();
+      };
+    });
+    await quick('Alba').click();
+    await toast.getByText(/Couldn’t save this change/).waitFor();
+    await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          IDBObjectStore.prototype.put = window.realPut;
+          const open = indexedDB.open('plantcare-web', 1);
+          open.onsuccess = () => {
+            const tx = open.result.transaction('plants', 'readwrite');
+            tx.objectStore('plants').delete('zz-late');
+            tx.objectStore('plants').delete('zz-check');
+            tx.oncomplete = () => {
+              open.result.close();
+              resolve();
+            };
+          };
+        }),
+    );
+    await page.reload();
+    await page.locator('.row').waitFor();
     if (proxy) {
       await proxy.stop();
       // The browser itself is still online. Simulate the independent

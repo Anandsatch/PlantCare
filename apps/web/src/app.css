@@ -222,7 +222,9 @@ small {
   text-decoration: none;
 }
 .row {
+  position: relative;
   display: grid;
+  align-items: center;
   grid-template-columns: 105px minmax(0, 1fr) auto;
   gap: 1.25rem;
   padding: 1.5rem 0;
@@ -236,6 +238,97 @@ small {
 }
 .row h2 {
   font-size: 1.45rem;
+}
+.row h2 a {
+  display: inline;
+}
+/* The whole row opens the plant. Its buttons sit above this link. */
+.row h2 a::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.6rem;
+}
+.actions button,
+.row .soil {
+  position: relative;
+  z-index: 1;
+}
+.quick {
+  padding: 0.5rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font: 600 0.86rem/1.3 var(--sans);
+}
+.quick.needed {
+  border: 1.5px solid var(--accent);
+}
+.row .soil {
+  grid-column: 1 / -1;
+  margin: 0;
+  background: var(--paper);
+}
+#due:not(:empty),
+.due-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.65rem 0.8rem;
+  align-items: center;
+  padding: 1rem;
+  border-radius: 16px;
+  color: #1f3826;
+  background: var(--water);
+}
+#due:not(:empty) {
+  margin-top: 1.3rem;
+}
+#due svg,
+.due-card svg {
+  width: 32px;
+  height: 32px;
+  fill: #faf6ee;
+}
+#due strong,
+.due-card h2 {
+  display: block;
+  font: 600 1.25rem/1.25 var(--serif);
+  letter-spacing: normal;
+}
+#due p,
+.due-card p {
+  color: inherit;
+  font-size: 0.9rem;
+}
+.due-card .primary {
+  grid-column: 1 / -1;
+  color: #faf6ee;
+  background: #1f3826;
+}
+#undo {
+  position: sticky;
+  bottom: calc(0.75rem + env(safe-area-inset-bottom));
+  z-index: 2;
+  margin-top: 1rem;
+}
+#undo:empty {
+  display: none;
+}
+#undo:not(:empty) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 48px;
+  padding: 0.3rem 1rem;
+  border-radius: 12px;
+  color: var(--contrast);
+  background: var(--accent);
+  font-size: 0.94rem;
 }
 .species {
   font-size: 0.94rem;
@@ -266,6 +359,18 @@ small {
 .water {
   --tone: var(--water);
 }
+.chip.water {
+  color: #1f3826;
+  background: var(--water);
+}
+.chip.water svg {
+  fill: currentColor;
+}
+.chip.late {
+  --tone: var(--accent);
+  color: var(--contrast);
+  background: var(--accent);
+}
 .skip {
   --tone: var(--sage);
 }
@@ -276,18 +381,20 @@ button.chip {
   padding-inline: 0.8rem;
   border-width: 1.5px;
 }
-.more {
-  font-size: 1.15rem;
-  font-weight: 400;
+.chip .more {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke-width: 2.4;
 }
 .chip[aria-expanded='true'] .more {
   transform: rotate(90deg);
 }
 #verdict,
-#soil h2 {
+.soil h2 {
   outline: none;
 }
-#soil {
+.soil {
   display: grid;
   gap: 0.65rem;
   margin-bottom: 0.85rem;
@@ -295,10 +402,10 @@ button.chip {
   border: 1px solid var(--line);
   border-radius: 16px;
 }
-#soil h2 {
+.soil h2 {
   font: 600 1.3rem/1.25 var(--serif);
 }
-#soil p {
+.soil p {
   font-size: 0.93rem;
 }
 .answer {
@@ -364,6 +471,10 @@ input[type='radio'] {
   height: 20px;
   accent-color: var(--ink);
   margin: 0;
+}
+#match:empty,
+#match .pc-finding:empty {
+  display: none;
 }
 #hint {
   margin-top: -0.6rem;

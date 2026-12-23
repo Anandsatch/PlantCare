@@ -2,10 +2,13 @@ import { expect, test } from 'bun:test';
 import {
   activeSoilCheck,
   baseDays,
+  byUrgency,
+  daysLate,
   pastTime,
   record,
   recordPast,
   status,
+  unrecord,
   week,
   type Plant,
   type SoilFeel,
@@ -152,4 +155,53 @@ test('soil waits use elapsed time across DST and time zones, and ignore future c
   expect(status(p, null, Date.parse('2026-03-09T13:00:00-04:00'))).toBe('check_soil');
   expect(status(p, null, Date.parse('2026-03-10T02:00:00+09:00'))).toBe('check_soil');
   expect(activeSoilCheck(p, at - 1)).toBeNull();
+});
+
+test('days late is today’s date minus the due date', () => {
+  const p = { ...plant, waterings: [+new Date(2026, 2, 1, 15)] }; // Pothos, due March 11 at 3 pm.
+  expect(daysLate(p, null, +new Date(2026, 2, 11, 14))).toBeNull();
+  expect(daysLate(p, null, +new Date(2026, 2, 11, 16))).toBe(0);
+  // The date changed, although only nine hours have passed.
+  expect(daysLate(p, null, +new Date(2026, 2, 12, 0, 5))).toBe(1);
+  expect(daysLate(p, null, +new Date(2026, 2, 14, 9))).toBe(3);
+  // Rain gives an outdoor plant two more days, so it is less late.
+  const rainy = { precipitation_sum_mm: 9, temperature_max_c: 10 };
+  expect(daysLate(p, { daily: [rainy, rainy] }, +new Date(2026, 2, 14, 16))).toBe(1);
+  expect(daysLate({ ...p, indoor: true }, { daily: [rainy, rainy] }, +new Date(2026, 2, 14, 16))).toBe(3);
+});
+test('dry soil counts from the check or the schedule, whichever came first', () => {
+  const now = +new Date(2026, 2, 14, 9);
+  const watered = [+new Date(2026, 2, 1, 8)]; // Due March 11.
+  const dry = (date: number) => ({ feel: 'dry' as const, at: +new Date(2026, 2, date, 8) });
+  expect(daysLate({ ...plant, waterings: watered, soilCheck: dry(9) }, null, now)).toBe(5);
+  expect(daysLate({ ...plant, waterings: watered, soilCheck: dry(14) }, null, now)).toBe(3);
+  expect(daysLate({ ...plant, waterings: [], soilCheck: dry(12) }, null, now)).toBe(2);
+});
+test('the garden is ordered by urgency', () => {
+  const now = 100 * day;
+  const make = (name: string, ago: number | null, change: Partial<Plant> = {}): Plant => ({
+    ...plant, name, waterings: ago === null ? [] : [now - ago * day], ...change,
+  });
+  const list = [
+    make('Skip', 1),
+    make('Skip sooner', 4),
+    make('Never watered', null),
+    make('Check', 6),
+    make('Check sooner', 9),
+    make('Due today', 10),
+    make('Late', 13),
+    // Watered longest ago, but on a longer schedule, so less late.
+    make('Slow and late', 16, { species: 'snake_plant' }),
+  ];
+  expect(byUrgency(list, null, now).map((p) => p.name)).toEqual([
+    'Late', 'Slow and late', 'Due today', 'Check sooner', 'Check', 'Never watered', 'Skip sooner', 'Skip',
+  ]);
+  expect(list[0].name).toBe('Skip');
+});
+test('undoing a watering restores the soil check and keeps newer entries', () => {
+  const before = checked('dry', 5 * day);
+  const after = record(before, 6 * day);
+  expect(unrecord(after, before, after)).toEqual(before);
+  const newer = record(after, 7 * day);
+  expect(unrecord(newer, before, after).waterings).toEqual([0, 7 * day]);
 });

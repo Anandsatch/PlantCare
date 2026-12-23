@@ -142,15 +142,17 @@ async function run() {
     }
     const first = await visit('#/add');
     const photo = await fixture(first);
-    const widget = first.locator('.pc-photo');
+    const widget = first.locator('#photos');
+    const match = first.locator('#match');
+    const identify = () => species.selectOption({ label: 'Identify from photo' });
     const button = (host, name) => host.getByRole('button', { name, exact: true });
     const name = 'Greenhouse test';
     await first.locator('#name').fill(name);
     const species = first.locator('#species');
-    await species.selectOption({ label: 'Autodetect from photo' });
-    await widget.getByText(/Take a photo or choose/).waitFor();
+    await identify();
+    await match.getByText(/Add a photo above first/).waitFor();
     assert.equal(await species.inputValue(), '');
-    assert.ok(await button(widget, 'Take photo').evaluate((b) => b === document.activeElement));
+    assert.equal(await first.getByText(/OpenRouter/i).count(), 0);
     assert.equal(calls.length, 0);
     await species.selectOption('snake_plant');
     await widget.locator('input[type=file]:not([capture])').setInputFiles(photo);
@@ -160,25 +162,30 @@ async function run() {
       return [img.naturalWidth, img.naturalHeight];
     });
     assert.deepEqual(size, [1024, 576]);
-    await widget.getByText(/Photo limit reached/).waitFor();
+    // Adding a photo sends nothing until the person asks.
+    await first.waitForTimeout(300);
+    assert.equal(calls.length, 0);
+    await identify();
+    await match.getByText(/Photo limit reached/).waitFor();
     assert.equal(calls.length, 1);
     assert.equal(await first.locator('#name').inputValue(), name);
     assert.equal(await species.inputValue(), 'snake_plant');
-    await species.selectOption({ label: 'Autodetect from photo' });
-    await widget.getByText(/89% confidence/).waitFor();
+    await identify();
+    await match.getByText(/89% confidence/).waitFor();
     assert.equal(await species.inputValue(), 'pothos');
     await button(widget, 'Remove').click();
     assert.equal(await species.inputValue(), '');
+    assert.equal(await match.locator('.pc-finding').textContent(), '');
     await widget.locator('input[capture]').setInputFiles(photo);
+    await widget.locator('img').waitFor();
+    await identify();
     await first.waitForFunction(() => document.querySelector('#species').value === 'pothos');
     await first.getByText(/Usually every 10 days/).waitFor();
-    // A new photo offers its match but never replaces a manual choice.
+    // A new photo never replaces a manual choice.
     await species.selectOption('snake_plant');
     await widget.locator('input[type=file]:not([capture])').setInputFiles(photo);
-    await button(widget, 'Use this species').waitFor();
+    await first.waitForTimeout(300);
     assert.equal(await species.inputValue(), 'snake_plant');
-    await button(widget, 'Use this species').click();
-    assert.equal(await species.inputValue(), 'pothos');
     await first.locator('#species').selectOption('monstera_deliciosa');
     await button(first, 'Save plant').click();
     await first.waitForURL(/#\/plant\/[a-z0-9-]+$/i);
@@ -217,10 +224,10 @@ async function run() {
       await button(diagnosis, 'Done').click();
       await diagnosis.waitFor({ state: 'detached' });
     }
-    assert.deepEqual(calls, [...Array(4).fill('/api/identify'), '/api/diagnose', '/api/diagnose']);
+    assert.deepEqual(calls, [...Array(3).fill('/api/identify'), '/api/diagnose', '/api/diagnose']);
     assert.deepEqual(errors, []);
     console.log(
-      'PASS · resized and sanitized upload, quota recovery, camera and library autodetection, correction, reopen, saved and quick diagnosis',
+      'PASS · resized and sanitized upload, quota recovery, identification on request, correction, reopen, saved and quick diagnosis',
     );
   } finally {
     await browser.close();
