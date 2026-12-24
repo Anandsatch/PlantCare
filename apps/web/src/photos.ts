@@ -302,7 +302,11 @@ export function mountPhotos(host: HTMLElement, options: Options) {
   const remove = button('Remove', () => setPhoto(null));
   remove.className = 'pc-photo-link';
   // Same path as the species menu option. The menu's `autodetect()` stays as it was.
-  const identifyNow = button('Identify plant', () => check(true));
+  const identifyNow = button('Identify plant', () => {
+    // A tap can leave the name field focused. It still means the typing is done.
+    (document.activeElement as HTMLElement | null)?.blur();
+    void check(true);
+  });
   identifyNow.className = 'pc-photo-primary';
   const run = button('Check plant health', () => check());
   run.className = 'pc-photo-primary';
@@ -436,8 +440,9 @@ export function mountPhotos(host: HTMLElement, options: Options) {
   }
 
   // A button tap moves focus to the answer, because the button disappears on success.
+  // Someone who started filling in the form meanwhile keeps their place and their keyboard.
   function reveal(focus: boolean) {
-    if (!focus) return;
+    if (!focus || document.activeElement?.matches('input, select, textarea')) return;
     answer.tabIndex = -1;
     answer.focus();
   }

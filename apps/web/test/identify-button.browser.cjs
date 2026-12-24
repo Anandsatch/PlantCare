@@ -171,12 +171,25 @@ async function run() {
     assert.equal(await species.inputValue(), 'pothos');
     assert.equal(await identify().count(), 0);
 
+    // Typing the name while a request runs: the answer must not take the keyboard away.
+    await library().setInputFiles(photo);
+    await ready();
+    script.push('hold');
+    await identify().click();
+    await until(() => release);
+    await page.locator('#name').focus();
+    release();
+    release = null;
+    await answer('Pothos').waitFor();
+    await settle();
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'name');
+
     // Replacing the photo while a request runs: the old answer never lands.
     await library().setInputFiles(photo);
     await ready();
     script.push('hold');
     await identify().click();
-    await until(() => calls.length === 4 && release);
+    await until(() => calls.length === 5 && release);
     await library().setInputFiles(photo);
     await until(async () => (await identify().count()) === 1 && (await identify().isEnabled()));
     release();
@@ -184,7 +197,7 @@ async function run() {
     await settle();
     assert.equal(await species.inputValue(), '', 'A late answer must not fill the species');
     assert.equal(await match.locator('h3').count(), 0);
-    assert.equal(await calls.length, 4);
+    assert.equal(calls.length, 5);
 
     // Replacing the photo after a request: the button comes back for the new photo.
     await identify().click();
