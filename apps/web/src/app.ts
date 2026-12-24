@@ -11,6 +11,7 @@ import {
   localDay,
   pastTime,
   readGarden,
+  removeSavedWatering,
   restoreSoilCheck,
   savePlant,
   saveSoilAnswer,
@@ -27,6 +28,7 @@ import {
   type Plant,
   type SoilFeel,
 } from './garden';
+import { mountHistory } from './history';
 import { nextCare } from './next-care';
 import { mountPhotos } from './photos';
 import { gardenLabel, getWeather, mountWeather, refreshWeather, weatherNote } from './weather';
@@ -657,7 +659,7 @@ function detail(initial: Plant) {
     '<button id="soilFirst" class="plain" hidden>Check the soil first</button>' +
     '<button id="undoSoil" class="plain" hidden>Undo soil check</button>' +
     '<button id="location" class="plain" hidden>Garden weather</button></div></section>' +
-    '<section class="ledger"><h2>Watering history</h2><p id="last"></p><div id="week"></div>' +
+    '<section class="ledger"><h2>Watering history</h2><p id="last" tabindex="-1"></p><div id="week"></div>' +
     '<button class="primary" id="water">Mark watered</button>' +
     '<details id="past"><summary>Log a past watering</summary>' +
     '<form id="backdate"><label>Watering date<input type="date" id="day" required></label>' +
@@ -683,6 +685,15 @@ function detail(initial: Plant) {
   };
   const verdict = el('verdict');
   const soil = el('soil');
+  const drawHistory = mountHistory(el('history'), {
+    feedback: el('feedback'),
+    empty: el('last'),
+    remove: (time) => removeSavedWatering(p.id, time),
+    saved: (plant) => {
+      p = plant;
+      renderCare();
+    },
+  });
   let panel: 'closed' | 'question' | 'dry' = 'closed';
   let savingSoil = false;
   let previousCheck: Plant['soilCheck'];
@@ -802,16 +813,7 @@ function detail(initial: Plant) {
       )
       .join('');
     el('events').hidden = !p.waterings.length;
-    el('history').innerHTML = [...p.waterings]
-      .reverse()
-      .map((t) => {
-        const date = p.dateOnly?.[t];
-        const label = date
-          ? new Date(date + 'T12:00:00').toLocaleDateString('en-US', { dateStyle: 'medium' })
-          : new Date(t).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
-        return '<li>' + label + '</li>';
-      })
-      .join('');
+    drawHistory(p);
   };
   renderCare();
   button.onclick = () => logWatering();

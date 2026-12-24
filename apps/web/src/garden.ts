@@ -291,6 +291,16 @@ export function record(p: Plant, time: number): Plant {
     return p.soilCheck ? { ...p, soilCheck: undefined } : p;
   return { ...p, waterings: [...p.waterings, time].sort((a, b) => a - b), soilCheck: undefined };
 }
+/** Remove one watering. The same plant comes back if it is already gone. */
+export function removeWatering(p: Plant, time: number): Plant {
+  const index = p.waterings.indexOf(time);
+  if (index < 0) return p;
+  const waterings = p.waterings.filter((_, i) => i !== index);
+  // Another watering at the same time still needs its date.
+  if (p.dateOnly?.[time] === undefined || waterings.includes(time)) return { ...p, waterings };
+  const { [time]: _, ...dateOnly } = p.dateOnly;
+  return { ...p, waterings, dateOnly };
+}
 // Read and write in one transaction, so a second tab cannot undo a change.
 const update = <T>(id: string, change: (p: Plant) => Plant, result: (before: Plant, after: Plant) => T) =>
   transaction<T>('readwrite', (store, done) => {
@@ -316,6 +326,12 @@ export const water = (id: string, day?: string) =>
     id,
     (p) => (day === undefined ? record(p, Date.now()) : recordPast(p, day)),
     (before, plant) => ({ plant, added: plant.waterings.length > before.waterings.length }),
+  );
+export const removeSavedWatering = (id: string, time: number) =>
+  update(
+    id,
+    (p) => removeWatering(p, time),
+    (before, plant) => ({ plant, removed: plant !== before }),
   );
 export const saveSoilAnswer = (id: string, feel: SoilFeel) =>
   update(
