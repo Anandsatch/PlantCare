@@ -224,6 +224,65 @@ async function run() {
       await button(diagnosis, 'Done').click();
       await diagnosis.waitFor({ state: 'detached' });
     }
+    // Editing: keep, replace and remove the photo. None of it reaches the photo service.
+    await reopened.getByText(name, { exact: true }).first().click();
+    const openEdit = () => reopened.getByRole('link', { name: 'Edit ' + name }).click();
+    const picker = reopened.locator('.pc-photo');
+    const saveEdit = async () => {
+      await reopened.click('#save');
+      await reopened.locator('.portrait').waitFor();
+    };
+    await openEdit();
+    await picker.locator('img').evaluate((img) => img.decode());
+    await saveEdit();
+    assert.deepEqual(await snapshot(reopened), saved);
+    await openEdit();
+    await button(picker, 'Remove').click();
+    await reopened.getByRole('link', { name: 'Cancel' }).click();
+    assert.deepEqual(await snapshot(reopened), saved);
+    await openEdit();
+    await picker.locator('input:not([capture])').setInputFiles({
+      name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not a photo'),
+    });
+    await picker.getByText(/Your previous photo is still selected/).waitFor();
+    // A different picture, still with the metadata marker that snapshot() rejects.
+    const square = await reopened.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1200;
+      canvas.getContext('2d').fillRect(0, 0, 600, 1200);
+      return canvas.toDataURL('image/jpeg').split(',')[1];
+    });
+    const jpeg = Buffer.from(square, 'base64');
+    await picker.locator('input[capture]').setInputFiles({
+      ...photo,
+      buffer: Buffer.concat([
+        jpeg.subarray(0, 2),
+        Buffer.from([255, 254, 0, marker.length + 2]),
+        Buffer.from(marker),
+        jpeg.subarray(2),
+      ]),
+    });
+    await reopened.waitForFunction(() => document.querySelector('.pc-photo img').naturalHeight === 1024);
+    assert.equal(await button(picker, 'Check plant health').count(), 0);
+    if (process.env.SCREEN_DIR)
+      await reopened.screenshot({ path: process.env.SCREEN_DIR + '/edit-photo.png', fullPage: true });
+    await saveEdit();
+    await reopened.reload();
+    assert.deepEqual(
+      await reopened.locator('.portrait img').evaluate(async (img) => {
+        await img.decode();
+        return [img.naturalWidth, img.naturalHeight];
+      }),
+      [1024, 1024],
+    );
+    const [replaced] = await snapshot(reopened);
+    assert.notDeepEqual(replaced.hash, saved[0].hash);
+    assert.deepEqual({ ...replaced, hash: saved[0].hash }, saved[0]);
+    await openEdit();
+    await button(picker, 'Remove').click();
+    await saveEdit();
+    await reopened.reload();
+    await reopened.locator('.portrait img.specimen').waitFor();
     assert.deepEqual(calls, [...Array(3).fill('/api/identify'), '/api/diagnose', '/api/diagnose']);
     assert.deepEqual(errors, []);
     console.log(

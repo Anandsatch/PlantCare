@@ -7,6 +7,7 @@ import {
   checkSoil,
   daysLate,
   dueAt,
+  editPlant,
   localDay,
   pastTime,
   readGarden,
@@ -401,7 +402,7 @@ function add() {
       ? ''
       : '<p id="install">Add PlantCare to your Home Screen before you save plants. A browser tab can erase your garden, and plants don’t move to the installed app.</p>') +
     '<div id="photos"></div>' +
-    '<form id="create"><label>Plant name<input id="name" placeholder="e.g. Fernanda" required maxlength="64" autocomplete="off"></label>' +
+    '<form id="create" class="plant-form"><label>Plant name<input id="name" placeholder="e.g. Fernanda" required maxlength="64" autocomplete="off"></label>' +
     '<label>Species<select id="species" required><option value="">Choose a species</option><option value="@photo">Identify from photo</option></select></label><div id="match"></div>' +
     '<fieldset><legend>Where does it grow?</legend><label><input type="radio" name="place" value="inside" checked> Indoors</label>' +
     '<label><input type="radio" name="place" id="outside" value="outside"> Outdoors</label></fieldset>' +
@@ -516,6 +517,83 @@ function add() {
     }
   };
 }
+function edit(p: Plant) {
+  document.title = 'Edit ' + p.name + ' · PlantCare';
+  const path = '/plant/' + p.id;
+  app.innerHTML =
+    back(path, 'Plant details') +
+    '<h1>Edit plant</h1><div id="photos"></div>' +
+    '<form id="edit" class="plant-form"><label>Plant name<input id="name" required maxlength="64" autocomplete="off"></label>' +
+    '<fieldset><legend>Watering schedule</legend><label><input type="radio" name="schedule" id="automatic" checked> Automatic</label>' +
+    '<label><input type="radio" name="schedule" id="own"> My own</label></fieldset>' +
+    '<label id="days">Days between waterings<input id="interval" type="number" inputmode="numeric" min="1" max="90" step="1" required></label>' +
+    '<small id="hint" role="status"></small>' +
+    '<p id="saveError" role="alert"></p><button class="primary" id="save">Save changes</button>' +
+    '<a class="plain cancel" href="#' +
+    path +
+    '">Cancel</a></form>';
+  const name = el<HTMLInputElement>('name');
+  const own = el<HTMLInputElement>('own');
+  const interval = el<HTMLInputElement>('interval');
+  const form = el<HTMLFormElement>('edit');
+  const save = el<HTMLButtonElement>('save');
+  const automatic = { ...p, interval: null };
+  const base = baseDays(p);
+  // Undefined until the photo changes, so an edit to the name leaves the saved photo alone.
+  let changedPhoto: Blob | null | undefined;
+  let saving = false;
+  let preparing = false;
+  name.value = p.name;
+  own.checked = p.interval !== null;
+  interval.value = String(p.interval ?? base ?? '');
+  form.oninput = () => {
+    name.setCustomValidity('');
+    el('days').hidden = interval.disabled = !own.checked;
+    el('hint').textContent = own.checked
+      ? (usesWeather(automatic) ? 'Rain and heat won’t change it. ' : '') +
+        (p.waterings.length ? 'Counts from the last watering.' : 'Starts when you log a watering.')
+      : base
+        ? 'Every ' + base + ' days for ' + p.label + (usesWeather(automatic) ? ', adjusted for rain and heat.' : '.')
+        : 'No schedule for this species yet. PlantCare asks you to check the soil instead.';
+  };
+  form.dispatchEvent(new Event('input'));
+  cleanup = mountPhotos(el('photos'), {
+    mode: 'choose',
+    initial: p.photo && new Blob([p.photo], { type: 'image/jpeg' }),
+    onClose: () => {},
+    onPreparing: (busy) => {
+      preparing = busy;
+      save.disabled = busy || saving;
+    },
+    onPhoto: (blob) => {
+      changedPhoto = blob;
+    },
+  }).dispose;
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    if (saving || preparing) return;
+    if (!name.value.trim()) {
+      name.setCustomValidity('Enter a name for this plant.');
+      name.reportValidity();
+      return;
+    }
+    saving = save.disabled = true;
+    el('saveError').textContent = '';
+    try {
+      await editPlant(p.id, {
+        name: name.value.trim(),
+        interval: own.checked ? interval.valueAsNumber : null,
+        photo: changedPhoto && (await changedPhoto.arrayBuffer()),
+      });
+      if (form.isConnected) location.replace('#' + path);
+    } catch {
+      if (!form.isConnected) return;
+      el('saveError').textContent = 'Couldn’t save on this device. Check storage space and try again.';
+      saving = false;
+      save.disabled = preparing;
+    }
+  };
+}
 function detail(initial: Plant) {
   let p = initial;
   document.title = p.name + ' · PlantCare';
@@ -523,9 +601,13 @@ function detail(initial: Plant) {
     back() +
     '<section class="detail"><div class="portrait">' +
     photo(p) +
-    '</div><div><h1>' +
+    '</div><div><div class="bar"><h1>' +
     escaped(p.name) +
-    '</h1><p class="species">' +
+    '</h1><a class="plain" href="#/edit/' +
+    p.id +
+    '" aria-label="Edit ' +
+    escaped(p.name) +
+    '">Edit</a></div><p class="species">' +
     escaped(p.label) +
     ' · ' +
     (p.indoor ? 'Indoors' : 'Outdoors') +
@@ -647,7 +729,7 @@ function detail(initial: Plant) {
     const advice = check
       ? soilAdvice(check)
       : p.interval
-      ? 'Fixed schedule every ' + p.interval + (p.interval === 1 ? ' day.' : ' days.')
+      ? 'Your schedule: every ' + (p.interval === 1 ? 'day.' : p.interval + ' days.')
       : baseDays(p)
         ? 'Base interval of ' +
           baseDays(p) +
@@ -757,6 +839,7 @@ async function route() {
       const p = data.find((item) => item.id === id);
       if (p && page === 'plant') detail(p);
       else if (p && page === 'check') diagnose(p);
+      else if (p && page === 'edit') edit(p);
       else home();
     }
   } catch {

@@ -228,6 +228,59 @@ async function run() {
     await page.reload();
     assert.equal(await page.locator('#history li').count(), 1);
     await take(page, 'detail');
+    // Edit the name and schedule. Cancel, a blank name and a failed save change nothing.
+    const unedited = await saved();
+    const openEdit = () => page.getByRole('link', { name: 'Edit Fern & Fig' }).click();
+    await openEdit();
+    assert.equal(await page.locator('#name').inputValue(), 'Fern & Fig');
+    assert.equal(await page.locator('#days').isVisible(), false);
+    await page.getByText('Every 10 days for Pothos, adjusted for rain and heat.').waitFor();
+    await take(page, 'edit');
+    await page.fill('#name', 'Nobody');
+    await page.getByRole('link', { name: 'Cancel' }).click();
+    await openEdit();
+    await page.fill('#name', '   ');
+    await page.click('#save');
+    assert.equal(await page.locator('#name').evaluate((field) => field.validationMessage), 'Enter a name for this plant.');
+    await page.fill('#name', ' Fig <i> ');
+    await page.getByLabel('My own').check();
+    assert.equal(await page.locator('#interval').inputValue(), '10');
+    await page.getByText('Rain and heat won’t change it. Counts from the last watering.').waitFor();
+    for (const wrong of ['', '0', '2.5', '91']) {
+      await page.fill('#interval', wrong);
+      await page.click('#save');
+      assert.equal(await page.locator('#interval').evaluate((field) => field.validity.valid), false);
+    }
+    await page.fill('#interval', '12');
+    await take(page, 'edit-own');
+    await page.evaluate(() => {
+      window.realPut = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = function () {
+        this.transaction.abort();
+      };
+    });
+    await page.click('#save');
+    await page.getByText(/Couldn’t save on this device/).waitFor();
+    assert.equal(await page.locator('#name').inputValue(), ' Fig <i> ');
+    await page.evaluate(() => {
+      IDBObjectStore.prototype.put = window.realPut;
+    });
+    assert.deepEqual(await saved(), unedited);
+    await page.click('#save');
+    await page.getByRole('heading', { name: 'Fig <i>', exact: true }).waitFor();
+    await page.getByText('Your schedule: every 12 days.').waitFor();
+    await take(page, 'edited');
+    await page.reload();
+    await page.getByRole('heading', { name: 'Fig <i>', exact: true }).waitFor();
+    assert.deepEqual(await saved(), { ...unedited, name: 'Fig <i>', interval: 12 });
+    // Back to the automatic schedule and the old name.
+    await page.getByRole('link', { name: 'Edit Fig <i>' }).click();
+    assert.equal(await page.locator('#interval').inputValue(), '12');
+    await page.getByLabel('Automatic').check();
+    await page.fill('#name', 'Fern & Fig');
+    await page.click('#save');
+    await page.getByRole('heading', { name: 'Fern & Fig', exact: true }).waitFor();
+    assert.deepEqual(await saved(), unedited);
     await page.locator('.back').click();
     await page.locator('.row').waitFor();
     await take(page, 'list');

@@ -2,7 +2,10 @@ import type { ApiResult, DiagnoseResponse, IdentifyResponse } from '@plantcare/a
 
 type Mode = 'identify' | 'diagnose';
 type Options = {
-  mode: Mode;
+  /** `choose` only picks a photo. It never sends one. */
+  mode: Mode | 'choose';
+  /** A saved photo to start with. `onPhoto` reports changes only. */
+  initial?: Blob | null;
   onPreparing?: (busy: boolean) => void;
   onPhoto?: (blob: Blob | null) => void;
   onSpecies?: (slug: string, label: string) => void;
@@ -252,9 +255,10 @@ function button(label: string, action: () => void) {
 /** No garden storage access here. A quick check has no save path. */
 export function mountPhotos(host: HTMLElement, options: Options) {
   const identify = options.mode === 'identify';
+  const diagnose = options.mode === 'diagnose';
   const root = element('section');
   root.className = 'pc-photo';
-  root.setAttribute('aria-label', identify ? 'Plant photo' : 'Photo check');
+  root.setAttribute('aria-label', diagnose ? 'Photo check' : 'Plant photo');
   const image = element('img');
   image.alt = 'Selected plant photo';
   const pickers = element('div');
@@ -299,12 +303,13 @@ export function mountPhotos(host: HTMLElement, options: Options) {
     options.results.className = 'pc-photo';
     options.results.replaceChildren(answer, controls);
   } else root.append(controls, feedback);
-  if (!identify) {
+  if (diagnose) {
     const done = button('Done', options.onClose);
     done.className = 'pc-photo-link';
     root.append(done);
   }
   host.replaceChildren(root);
+  if (options.initial) show(options.initial);
   update();
   window.addEventListener('online', update);
   window.addEventListener('offline', update);
@@ -315,10 +320,11 @@ export function mountPhotos(host: HTMLElement, options: Options) {
     capture.textContent = photo ? 'Retake' : 'Take photo';
     select.textContent = photo ? 'Replace' : 'Choose photo';
     remove.hidden = !photo;
-    run.hidden = identify || !photo || !!pending || analyzed;
+    run.hidden = !diagnose || !photo || !!pending || analyzed;
     run.disabled = preparing || !navigator.onLine;
     cancel.hidden = !pending;
     controls.hidden = run.hidden && cancel.hidden;
+    note.hidden = !identify && !diagnose;
     note.textContent = !navigator.onLine
       ? identify
         ? 'Offline. Save manually or reconnect to identify.'
@@ -339,15 +345,19 @@ export function mountPhotos(host: HTMLElement, options: Options) {
     answer.replaceChildren();
   }
 
-  function setPhoto(next: Blob | null) {
-    resetRequest();
-    analyzed = false;
+  function show(next: Blob | null) {
     if (previewUrl) URL.revokeObjectURL(previewUrl);
     previewUrl = next ? URL.createObjectURL(next) : '';
     if (previewUrl) image.src = previewUrl;
     else image.removeAttribute('src');
     photo = next;
-    if (identify) options.onPhoto?.(next);
+  }
+
+  function setPhoto(next: Blob | null) {
+    resetRequest();
+    analyzed = false;
+    show(next);
+    options.onPhoto?.(next);
     update();
   }
 
@@ -394,7 +404,7 @@ export function mountPhotos(host: HTMLElement, options: Options) {
   }
 
   async function check() {
-    if (!photo || pending || preparing || !navigator.onLine || analyzed) return;
+    if (options.mode === 'choose' || !photo || pending || preparing || !navigator.onLine || analyzed) return;
     const controller = new AbortController();
     pending = controller;
     answer.textContent = identify ? 'Identifying species…' : 'Looking closely…';

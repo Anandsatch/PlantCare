@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import {
   activeSoilCheck,
   answerSoil,
+  applyEdit,
   baseDays,
   byUrgency,
   daysLate,
@@ -293,4 +294,21 @@ test('a 25-hour day does not ask for water again on the day of a watering', () =
     if (zone === undefined) delete process.env.TZ;
     else process.env.TZ = zone;
   }
+});
+test('an edit changes only the name, photo and interval', () => {
+  const photo = new ArrayBuffer(4);
+  const p: Plant = { ...plant, photo, waterings: [day, 2 * day], dateOnly: { [day]: '1970-01-02' }, soilCheck: { feel: 'dry', at: 3 * day } };
+  // Without a photo in the edit, the current one stays.
+  expect(applyEdit(p, { name: 'Bea', interval: null })).toEqual({ ...p, name: 'Bea' });
+  expect(applyEdit(p, { name: 'Bea', interval: null }).photo).toBe(photo);
+  expect(applyEdit(p, { name: 'Alba', interval: null, photo: null })).toEqual({ ...p, photo: null });
+  const next = new ArrayBuffer(8);
+  expect(applyEdit(p, { name: 'Alba', interval: 12, photo: next })).toEqual({ ...p, interval: 12, photo: next });
+});
+test('a personal interval replaces the schedule at once and can be taken back', () => {
+  const at = +new Date(2026, 5, 1, 9);
+  const own = applyEdit({ ...plant, waterings: [at] }, { name: 'Alba', interval: 4 });
+  const now = +new Date(2026, 5, 6, 9);
+  expect(daysLate(own, null, now)).toBe(1);
+  expect(status(applyEdit(own, { name: 'Alba', interval: null }), null, now)).toBe('check_soil');
 });

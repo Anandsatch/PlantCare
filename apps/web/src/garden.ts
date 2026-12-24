@@ -244,6 +244,11 @@ export const savePlant = (plant: Plant) =>
   transaction<void>('readwrite', (store) => {
     store.add(plant);
   });
+/** Leave `photo` out to keep the current one. Null removes it. */
+export type Edit = Pick<Plant, 'name' | 'interval'> & Partial<Pick<Plant, 'photo'>>;
+export function applyEdit(p: Plant, { name, interval, photo = p.photo }: Edit): Plant {
+  return { ...p, name, interval, photo };
+}
 export function record(p: Plant, time: number): Plant {
   // An entry dated in the future (the phone clock was wrong) must not block new ones.
   if (p.waterings.some((t) => time >= t && time - t < 60_000))
@@ -264,6 +269,12 @@ const update = <T>(id: string, change: (p: Plant) => Plant, result: (before: Pla
       done(result(req.result, updated));
     };
   });
+export const editPlant = (id: string, edit: Edit) =>
+  update(
+    id,
+    (p) => applyEdit(p, edit),
+    (_, plant) => plant,
+  );
 export const water = (id: string, day?: string) =>
   update(
     id,
