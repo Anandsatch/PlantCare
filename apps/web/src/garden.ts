@@ -183,7 +183,12 @@ const RANK = { water: 0, check_soil: 1, skip: 2 };
 /** Needs water first (latest at the top), then Check soil, then the rest. Within each, whichever is due soonest. */
 export function byUrgency(plants: Plant[], weather: WateringEngineWeather | null, nowMs = Date.now()) {
   return plants
-    .map((p) => ({ p, rank: RANK[status(p, weather, nowMs)], due: dueAt(p, weather, nowMs) ?? Infinity }))
+    .map((p) => {
+      const state = status(p, weather, nowMs);
+      // All set shows when a plant next needs a look, so that is the order there.
+      const due = (state === 'skip' && nextChange(p, weather, nowMs)?.at) || dueAt(p, weather, nowMs);
+      return { p, rank: RANK[state], due: due ?? Infinity };
+    })
     .sort(
       (a, b) =>
         a.rank - b.rank ||
