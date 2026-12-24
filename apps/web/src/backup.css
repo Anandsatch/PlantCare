@@ -1,0 +1,57 @@
+a.backup {
+  margin-top: 1.25rem;
+}
+.backup-page {
+  display: grid;
+  gap: 1.6rem;
+  margin-top: 1rem;
+}
+.backup-page section {
+  display: grid;
+  gap: 0.8rem;
+  padding-top: 1.4rem;
+  border-top: 1px solid var(--line);
+}
+.backup-page .primary {
+  white-space: normal;
+}
+.backup-page .plain {
+  justify-self: center;
+}
+.backup-page [role='status']:empty {
+  display: none;
+}
+.backup-page [data-choose] {
+  justify-content: center;
+}
+.backup-preview {
+  display: grid;
+  gap: 0.8rem;
+  margin-top: 0.6rem;
+}
+.backup-page h3 {
+  margin: 0;
+  outline: none;
+  font: 600 1.2rem/1.25 var(--serif);
+}
+.backup-page ul {
+  margin: 0;
+  padding-inline-start: 1.25rem;
+  overflow-wrap: anywhere;
+}
+.backup-replace {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0.8rem;
+  align-items: center;
+  min-height: 44px;
+  padding: 0.9rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.backup-replace input {
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  accent-color: var(--ink);
+}

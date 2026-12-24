@@ -31,7 +31,7 @@ for (const name of await readdir('dist')) {
 for (const name of assets) await emit(name, Bun.file('public/' + name));
 await emit('app.js', result.outputs[0]);
 const css = await Promise.all(
-  ['app', 'weather', 'photos'].map((name) => readFile('src/' + name + '.css', 'utf8')),
+  ['app', 'weather', 'photos', 'backup'].map((name) => readFile('src/' + name + '.css', 'utf8')),
 );
 await emit('app.css', css.join('\n'));
 for (const family of ['Inter', 'Fraunces']) {
