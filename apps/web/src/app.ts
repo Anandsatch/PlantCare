@@ -21,6 +21,8 @@ import {
   waterAll,
   wateringDay,
   week,
+  withLastWatering,
+  yesterday,
   type Change,
   type Plant,
   type SoilFeel,
@@ -395,6 +397,35 @@ function home() {
 const installed = () =>
   matchMedia('(display-mode: standalone)').matches ||
   (navigator as Navigator & { standalone?: boolean }).standalone === true;
+const lastWateredQuestion =
+  '<fieldset><legend>When did you last water it?</legend>' +
+  [
+    ['today', 'Today'],
+    ['yesterday', 'Yesterday'],
+    ['other', 'Another day'],
+    ['unknown', 'Not sure'],
+  ]
+    .map(([value, text]) => '<label><input type="radio" name="watered" value="' + value + '"> ' + text + '</label>')
+    .join('') +
+  '</fieldset><label id="otherDay" hidden>Watering date<input type="date" id="lastDay" required disabled></label>';
+/** Show the date field for Another day. Returns a reader for the current answer. */
+function mountLastWatered(form: HTMLFormElement) {
+  const day = el<HTMLInputElement>('lastDay');
+  // Kept current, so a page left open past midnight accepts the new yesterday.
+  const limit = () => (day.max = yesterday());
+  form.addEventListener('input', (event) => {
+    const { name, id } = event.target as HTMLInputElement;
+    if (name !== 'watered' && id !== 'lastDay') return;
+    const other = new FormData(form).get('watered') === 'other';
+    el('otherDay').hidden = day.disabled = !other;
+    el('saveError').textContent = '';
+    limit();
+  });
+  day.onfocus = limit;
+  // A click comes before the browser checks the fields.
+  el('save').addEventListener('click', limit);
+  return () => ({ answer: String(new FormData(form).get('watered') ?? ''), day: day.value });
+}
 function add() {
   document.title = 'Add a plant · PlantCare';
   app.innerHTML =
@@ -409,6 +440,7 @@ function add() {
     '<fieldset><legend>Where does it grow?</legend><label><input type="radio" name="place" value="inside" checked> Indoors</label>' +
     '<label><input type="radio" name="place" id="outside" value="outside"> Outdoors</label></fieldset>' +
     '<small id="hint" role="status"></small><button id="area" type="button" class="plain" hidden>Set garden location</button>' +
+    lastWateredQuestion +
     '<p id="saveError" role="alert"></p><button class="primary" id="save">Save plant</button>' +
     '<small>Stored on this device. Clearing site data can erase your garden.</small></form>';
   const species = el<HTMLSelectElement>('species');
@@ -446,6 +478,7 @@ function add() {
             (usesWeather(draft) ? weatherNote() : 'Check the soil before watering.');
   };
   el('area').onclick = openWeather;
+  const lastWatered = mountLastWatered(form);
   form.oninput = (event) => {
     name.setCustomValidity('');
     if (event.target !== species) renderCare();
@@ -502,12 +535,18 @@ function add() {
       name.reportValidity();
       return;
     }
+    const { answer, day } = lastWatered();
+    if (answer === 'other' && pastTime(day) === null) {
+      el('saveError').textContent = 'Choose a date before today.';
+      return;
+    }
+    el('saveError').textContent = '';
     saving = save.disabled = true;
     try {
       p.id = crypto.randomUUID();
       // WebKit can reject Blob values in private IndexedDB. Store only the sanitized bytes.
       p.photo = selectedPhoto ? await selectedPhoto.arrayBuffer() : null;
-      await savePlant(p);
+      await savePlant(withLastWatering(p, answer, day));
       // Best effort. The browser may decline, and the plant is already saved.
       void navigator.storage?.persist?.().catch(() => false);
       if (form.isConnected) location.replace('#/plant/' + p.id);

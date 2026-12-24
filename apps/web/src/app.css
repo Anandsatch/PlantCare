@@ -626,7 +626,8 @@ input[type='radio'] {
   font-size: 0.94rem;
   font-weight: 600;
 }
-#day {
+#day,
+#lastDay {
   min-height: 46px;
   min-width: 0;
 }
