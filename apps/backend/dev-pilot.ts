@@ -13,7 +13,7 @@ const worker = Bun.spawn([
   'wrangler', 'dev', '--config', 'wrangler.pilot.toml', '--local', '--ip', '127.0.0.1',
   '--env-file', devNull, ...process.argv.slice(2),
 ], {
-  env: { ...process.env, PILOT_PASSWORD: password, OPENROUTER_API_KEY: 'disabled' },
+  env: { ...process.env, PILOT_PASSWORD: password, OPENROUTER_API_KEY: 'disabled', GOOGLE_API_KEY: 'disabled' },
   stdin: 'inherit', stdout: 'inherit', stderr: 'inherit',
 });
 process.exitCode = await worker.exited;

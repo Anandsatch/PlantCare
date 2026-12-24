@@ -6,7 +6,7 @@ compatibility_flags = ["nodejs_compat"]
 preview_urls = false
 
 [secrets]
-required = ["PILOT_PASSWORD", "OPENROUTER_API_KEY"]
+required = ["PILOT_PASSWORD", "OPENROUTER_API_KEY", "GOOGLE_API_KEY"]
 
 [assets]
 directory = "../web/dist"
