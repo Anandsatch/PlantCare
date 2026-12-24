@@ -17,6 +17,8 @@ export const PAID_MODEL = 'anthropic/claude-3.5-sonnet';
 
 const FREE_TIMEOUT_MS = 12_000;
 const PAID_TIMEOUT_MS = 25_000;
+// Good free answers have taken 13 seconds. The web client gives up at 30.
+const PILOT_TIMEOUT_MS = 22_000;
 
 export type CallResult =
   | { ok: true; content: string; latency_ms: number; model?: string }
@@ -46,21 +48,33 @@ export function callPaid(args: CallArgs): Promise<CallResult> {
   return callOpenRouter(args, PAID_MODEL, PAID_TIMEOUT_MS);
 }
 
-// Web pilot: a single free, image-capable route. A separate entry point
-// keeps the native app's model selection and escalation semantics intact.
+// Web pilot: free, image-capable models in order of preference. OpenRouter moves
+// to the next when one is busy or down, within the same request. It takes at most
+// three, and refuses the whole list if one is retired. Gemma is first because a
+// personal Google key added in OpenRouter gives it its own free allowance. The
+// larger Gemma 31B timed out on every photo tried, so it is left out.
+export const PILOT_MODELS = [
+  'google/gemma-4-26b-a4b-it:free',
+  'nvidia/nemotron-3.5-super-vl:free',
+  'particle-ai/particle-1:free',
+];
+
+// A separate entry point keeps the native app's model selection and
+// escalation semantics intact.
 export function callPilotVision(args: Extract<CallArgs, { kind: 'vision' }>): Promise<CallResult> {
-  return callOpenRouter(args, 'openrouter/free', FREE_TIMEOUT_MS);
+  return callOpenRouter(args, PILOT_MODELS, PILOT_TIMEOUT_MS);
 }
 
 async function callOpenRouter(
   args: CallArgs,
-  model: string,
+  model: string | string[],
   timeoutMs: number,
 ): Promise<CallResult> {
   // Caller already abandoned us — don't even open the socket.
   if (args.signal?.aborted) {
     return { ok: false, reason: 'aborted', latency_ms: 0 };
   }
+  const pilot = Array.isArray(model);
   const fetchImpl = args.fetchImpl ?? fetch;
   const controller = new AbortController();
   const onCallerAbort = () => controller.abort();
@@ -72,14 +86,14 @@ async function callOpenRouter(
   try {
     const res = await fetchImpl(OPENROUTER_URL, {
       method: 'POST',
-      ...(model === 'openrouter/free' && { redirect: 'manual' as const }),
+      ...(pilot && { redirect: 'manual' as const }),
       headers: {
         'Authorization': `Bearer ${args.apiKey}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model,
-        ...(model === 'openrouter/free' && {
+        ...(pilot ? { models: model } : { model }),
+        ...(pilot && {
           // Reasoning counts against max_tokens and can leave the answer empty.
           max_tokens: 2000,
           reasoning: { enabled: false },
@@ -105,7 +119,7 @@ async function callOpenRouter(
     const json = (await res.json()) as { model?: unknown; choices?: Array<{ message?: { content?: string } }> };
     const content = json.choices?.[0]?.message?.content;
     if (typeof content !== 'string' || !content) return { ok: false, reason: 'empty', latency_ms };
-    if (model === 'openrouter/free' && typeof json.model === 'string') {
+    if (pilot && typeof json.model === 'string') {
       return { ok: true, content, latency_ms, model: json.model };
     }
     return { ok: true, content, latency_ms };

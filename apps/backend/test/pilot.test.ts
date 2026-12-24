@@ -160,8 +160,11 @@ describe('Private web pilot', () => {
     expect(res.headers.get('X-Vision-Model')).toBe('fixture/vision:free');
     expect(upstream).toHaveBeenCalledTimes(1);
     const body = JSON.parse(String(upstream.mock.calls[0][1]?.body));
+    expect(body.model).toBeUndefined();
+    // OpenRouter rejects more than three.
+    expect(body.models.length).toBeLessThanOrEqual(3);
+    for (const model of body.models) expect(model).toMatch(/:free$/);
     expect(body).toMatchObject({
-      model: 'openrouter/free',
       reasoning: { enabled: false },
       provider: {
         allow_fallbacks: false,
@@ -227,14 +230,54 @@ describe('Private web pilot', () => {
     expect(upstream).not.toHaveBeenCalled();
   });
 
-  it('never retries on quota, malformed content or timeout and redacts upstream errors', async () => {
+  const skipWaits = () => {
+    const real = globalThis.setTimeout;
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms?: number) =>
+      real(run, ms && ms > 5000 ? ms : 0)) as typeof setTimeout);
+  };
+
+  it.each([
+    [429, 503, 'provider_busy', 3],
+    [503, 503, 'provider_busy', 3],
+    [402, 502, 'upstream_unavailable', 1],
+    [400, 502, 'upstream_unavailable', 1],
+  ])('reports an upstream %i as %i %s after %i tries', async (upstream, status, message, tries) => {
+    skipWaits();
+    const { request, reserve } = fixtures();
+    const calls = vi
+      .spyOn(globalThis, 'fetch')
+      .mockImplementation(async () => new Response('', { status: upstream }));
+    const res = await request('/api/identify', imageHeaders);
+    expect(res.status).toBe(status);
+    expect(await res.json()).toMatchObject({ message });
+    expect(calls).toHaveBeenCalledTimes(tries);
+    expect(reserve).toHaveBeenCalledTimes(1);
+  });
+
+  it('tries again when a free model is briefly busy, and offers the app’s own species names', async () => {
+    skipWaits();
+    const { request } = fixtures();
+    const content = JSON.stringify({ species_slug: 'zz_plant', species_label: 'ZZ Plant', confidence: 96 });
+    const calls = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('', { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content } }] }));
+    const res = await request('/api/identify', imageHeaders);
+    expect(await res.json()).toMatchObject({ ok: true, data: { species_slug: 'zz_plant' } });
+    expect(calls).toHaveBeenCalledTimes(2);
+    const prompt = JSON.parse(String(calls.mock.calls[0][1]?.body)).messages[0].content;
+    expect(prompt).toContain('zz_plant (ZZ Plant)');
+    expect(prompt).not.toContain('species_unknown');
+  });
+
+  it('never retries on no credit, malformed content or timeout and redacts upstream errors', async () => {
     const { request } = fixtures();
     const upstream = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(new Response('private upstream error', { status: 402 }))
       .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: 'not json' } }] }))
       .mockRejectedValueOnce(new DOMException('timed out', 'AbortError'));
-    for (const status of [503, 502, 504]) {
+    for (const status of [502, 502, 504]) {
       const res = await request('/api/identify', imageHeaders);
       expect(res.status).toBe(status);
       expect(await res.text()).not.toContain('private upstream error');
@@ -247,11 +290,11 @@ describe('Private web pilot', () => {
     const { request } = fixtures();
     const upstream = vi
       .spyOn(globalThis, 'fetch')
-      .mockImplementation(async () => new Response('', { status: 429 }));
+      .mockImplementation(async () => new Response('', { status: 500 }));
     for (let minute = 0; minute < 10; minute++) {
       vi.setSystemTime(Date.UTC(2026, 0, 1, 10, minute, 30));
       for (let i = 0; i < 4; i++) {
-        expect((await request('/api/identify', imageHeaders)).status).toBe(503);
+        expect((await request('/api/identify', imageHeaders)).status).toBe(502);
       }
       const denied = await request('/api/diagnose', { ...imageHeaders, 'X-Device-Id': 'changed-id' });
       expect(denied.status).toBe(429);
@@ -261,7 +304,7 @@ describe('Private web pilot', () => {
     expect((await request('/api/diagnose', imageHeaders)).status).toBe(429);
     expect(upstream).toHaveBeenCalledTimes(40);
     vi.setSystemTime(Date.UTC(2026, 0, 2));
-    expect((await request('/api/diagnose', imageHeaders)).status).toBe(503);
+    expect((await request('/api/diagnose', imageHeaders)).status).toBe(502);
     expect(upstream).toHaveBeenCalledTimes(41);
   });
 

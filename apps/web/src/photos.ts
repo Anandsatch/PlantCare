@@ -21,6 +21,7 @@ type Finding = {
 
 const unreadable = 'Couldn’t open this photo. Try another photo or choose a JPEG.';
 const unavailable = 'Photo analysis is unavailable. Try again later.';
+const busy = 'The photo service is busy. Try again in a few minutes.';
 const unclear = 'Try a closer photo in even light, with the plant in focus.';
 
 class PhotoError extends Error {
@@ -207,10 +208,10 @@ export async function analyzePhoto(
       headers: { 'X-Device-Id': 'web-pilot' },
     });
     if (!response.ok) {
-      // The pilot maps provider quota failures to 503. Never surface provider text.
+      // The pilot reports a busy provider as 503. Never surface provider text.
       const error = response.status === 503 ? await response.json().catch(() => null) : null;
       throw new PhotoError(
-        serviceError(error?.message === 'quota_unavailable' ? 429 : response.status, mode),
+        error?.message === 'provider_busy' ? busy : serviceError(response.status, mode),
         response.status === 401,
       );
     }
