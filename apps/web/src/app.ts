@@ -6,6 +6,7 @@ import {
   catalog,
   checkSoil,
   daysLate,
+  deleteCheck,
   dueAt,
   editPlant,
   localDay,
@@ -13,6 +14,7 @@ import {
   readGarden,
   removeSavedWatering,
   restoreSoilCheck,
+  saveCheck,
   savePlant,
   saveSoilAnswer,
   status,
@@ -665,7 +667,7 @@ function detail(initial: Plant) {
     '<form id="backdate"><label>Watering date<input type="date" id="day" required></label>' +
     '<button class="primary" id="saveDay">Save watering</button></form></details>' +
     '<div id="feedback" role="status"></div>' +
-    '<details id="events"><summary>All waterings</summary><ul id="history"></ul></details></section>' +
+    '<details id="events"><summary>All waterings</summary><ul id="history"></ul></details></section><div id="checks"></div>' +
     '<a class="check" href="#/check/' +
     p.id +
     '">' +
@@ -816,6 +818,10 @@ function detail(initial: Plant) {
     drawHistory(p);
   };
   renderCare();
+  showChecks(el('checks'), p, (saved) => {
+    p = saved;
+    renderCare();
+  });
   button.onclick = () => logWatering();
   el<HTMLFormElement>('backdate').onsubmit = (event) => {
     event.preventDefault();
@@ -851,6 +857,78 @@ function detail(initial: Plant) {
     }
   }
 }
+/** Saved health checks, newest first. Old advice may no longer apply, so each one leads with its date. */
+function showChecks(host: HTMLElement, plant: Plant, onDelete: (saved: Plant) => void) {
+  const checks = [...(plant.checks ?? [])].sort((a, b) => b.at - a.at);
+  const date = (at: number) =>
+    new Date(at).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+  const remove = (at: number) =>
+    '<button type="button" class="plain" data-act="ask" aria-label="Delete health check from ' +
+    date(at) +
+    '">Delete</button>';
+  const [newest, ...older] = checks.map(
+    ({ at, heading, detail, steps }, i) =>
+      '<article class="pc-finding" data-index="' +
+      i +
+      '"><h3>' +
+      date(at) +
+      '</h3><strong>' +
+      escaped(heading) +
+      '</strong><p>' +
+      escaped(detail) +
+      '</p>' +
+      (steps?.length ? '<ol>' + steps.map((step) => '<li>' + escaped(step) + '</li>').join('') + '</ol>' : '') +
+      '<div class="remove">' +
+      remove(at) +
+      '</div></article>',
+  );
+  const wasOpen = !!host.querySelector('details')?.open;
+  host.innerHTML = !newest
+    ? ''
+    : '<section class="ledger"><h2 tabindex="-1">Health checks</h2>' +
+      newest +
+      (older.length
+        ? '<details' + (wasOpen ? ' open' : '') + '><summary>Older checks</summary>' + older.join('') + '</details>'
+        : '') +
+      '</section>';
+  let busy = false;
+  host.onclick = async (event) => {
+    const act = (event.target as Element).closest('button')?.dataset.act;
+    const entry = (event.target as Element).closest('article');
+    if (!act || !entry || busy) return;
+    const { at } = checks[Number(entry.dataset.index)];
+    const box = entry.querySelector('.remove')!;
+    if (act === 'ask') {
+      box.innerHTML =
+        '<p tabindex="-1">Delete the health check from <strong>' +
+        date(at) +
+        '</strong>? You can’t undo this.</p>' +
+        '<button type="button" class="primary" data-act="delete">Delete check</button>' +
+        '<button type="button" class="plain" data-act="keep">Keep it</button><p class="error" role="alert"></p>';
+      box.querySelector('p')!.focus({ preventScroll: true });
+      // These buttons replace the one that was tapped. Keep a double tap from deleting.
+      const buttons = box.querySelectorAll('button');
+      buttons.forEach((b) => (b.disabled = true));
+      setTimeout(() => buttons.forEach((b) => (b.disabled = false)), 500);
+    } else if (act === 'keep') {
+      box.innerHTML = remove(at);
+      box.querySelector('button')!.focus({ preventScroll: true });
+    } else {
+      busy = true;
+      try {
+        const saved = await deleteCheck(plant.id, at);
+        if (!host.isConnected) return;
+        onDelete(saved);
+        showChecks(host, saved, onDelete);
+        (host.querySelector('h2') ?? document.querySelector<HTMLElement>('a.check'))?.focus({ preventScroll: true });
+      } catch {
+        box.querySelector('.error')!.textContent = 'Couldn’t delete this health check. Try again.';
+      } finally {
+        busy = false;
+      }
+    }
+  };
+}
 function diagnose(p?: Plant) {
   const path = p ? '/plant/' + p.id : '/';
   document.title = 'Plant check · PlantCare';
@@ -861,6 +939,18 @@ function diagnose(p?: Plant) {
     '<div id="photos"></div>';
   cleanup = mountPhotos(el('photos'), {
     mode: 'diagnose',
+    onSave:
+      p &&
+      (async (result) => {
+        try {
+          await saveCheck(p.id, result);
+        } catch {
+          const garden = await readGarden().catch(() => null);
+          return garden && !garden.some(({ id }) => id === p.id)
+            ? 'This plant is no longer in your garden, so the result can’t be saved.'
+            : 'Couldn’t save this result. Check storage space and try again.';
+        }
+      }),
     onClose: () => {
       location.hash = path;
     },
