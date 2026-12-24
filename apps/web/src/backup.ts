@@ -8,6 +8,7 @@ const MAX_PHOTO = 3 * 1024 * 1024;
 // The app saves photos up to 1024 pixels wide or tall.
 const MAX_PIXELS = 2048;
 const MAX_WATERINGS = 50_000;
+const MAX_CHECKS = 10_000;
 
 const damaged = 'This backup is damaged and can’t be used. Nothing was changed.';
 const unrelated = 'This file is damaged or isn’t a PlantCare backup. Nothing was changed.';
@@ -117,6 +118,22 @@ const fields: { [K in keyof Required<Plant>]: (value: unknown) => Plant[K] } = {
     const { feel, at, recheck } = record(value);
     must(feel === 'dry' || feel === 'damp' || feel === 'wet');
     return { feel, at: time(at), ...(recheck === undefined ? {} : { recheck: time(recheck) }) };
+  }),
+  checks: optional((value) => {
+    must(Array.isArray(value) && value.length <= MAX_CHECKS);
+    const checks = value.map((item) => {
+      const { at, heading, detail, steps } = record(item);
+      must(steps === undefined || (Array.isArray(steps) && steps.length <= 8));
+      return {
+        at: time(at),
+        heading: text(heading, 200),
+        detail: text(detail, 500),
+        ...(steps && { steps: (steps as unknown[]).map((step) => text(step, 500)) }),
+      };
+    });
+    // The time tells checks apart.
+    must(new Set(checks.map(({ at }) => at)).size === checks.length);
+    return checks;
   }),
 };
 
@@ -267,23 +284,23 @@ export function mountBackup(host: HTMLElement, installed: boolean) {
       if (navigator.canShare?.({ files: [file] })) {
         await navigator.share({ files: [file] });
         saveStatus.textContent = 'Backup file sent. Keep a copy somewhere other than this phone.';
-      } else {
-        const link = document.createElement('a');
-        const url = URL.createObjectURL(file);
-        link.href = url;
-        link.download = file.name;
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 60_000);
-        saveStatus.textContent = 'Backup file downloaded. Keep a copy somewhere other than this device.';
-      }
+      } else download(file);
     } catch (error) {
-      // Closing the share sheet is a choice, not a problem.
-      if ((error as Error)?.name !== 'AbortError')
-        saveStatus.textContent = 'Couldn’t share the backup file. Try again.';
+      // Closing the share sheet is a choice, not a problem. Some browsers offer to share files, then refuse this type.
+      if ((error as Error)?.name !== 'AbortError') download(file);
     } finally {
       sharing = false;
     }
   };
+  function download(backup: File) {
+    const link = document.createElement('a');
+    const url = URL.createObjectURL(backup);
+    link.href = url;
+    link.download = backup.name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    saveStatus.textContent = 'Backup file downloaded. Keep a copy somewhere other than this device.';
+  }
 
   function close() {
     preview.hidden = true;

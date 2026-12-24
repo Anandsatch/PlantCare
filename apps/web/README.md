@@ -25,6 +25,12 @@ bun run web:dev --port 8794 &
 # Wait for the local Worker to be ready.
 node apps/web/test/garden.browser.cjs
 node apps/web/test/photos.browser.cjs
+node apps/web/test/identify-button.browser.cjs
+node apps/web/test/next-care.browser.cjs
+node apps/web/test/last-watered.browser.cjs
+node apps/web/test/remove-watering.browser.cjs
+node apps/web/test/health-history.browser.cjs
+node apps/web/test/backup.browser.cjs
 ENGINE=webkit node apps/web/test/garden.browser.cjs
 ENGINE=webkit node apps/web/test/photos.browser.cjs
 ```

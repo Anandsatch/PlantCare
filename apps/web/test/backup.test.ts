@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { backupName, createBackup, parseBackup } from '../src/backup';
-import { answerSoil, applyEdit, catalog, record, recordPast, type Plant } from '../src/garden';
+import { addCheck, answerSoil, applyEdit, catalog, record, recordPast, type Plant } from '../src/garden';
 
 const ID = '3f0e8a52-6d1b-4c7e-9a55-0b9f3d2c1e4a';
 const OTHER = '9b2d7c10-1f4e-4b6a-8c3d-7e5f6a1b2c3d';
@@ -69,6 +69,14 @@ test('every plant the app can save is accepted', async () => {
     recordPast(plant, '2024-02-29'),
     answerSoil(plant, 'wet', Date.now()),
     applyEdit(plant, { name: 'B', interval: 4 }),
+    addCheck(addCheck(plant, { at: 9, heading: 'No obvious problems', detail: '90% confidence' }), {
+      at: 5,
+      // The longest cause and steps a health check can return.
+      heading: 'Possible cause · ' + 'É'.repeat(100),
+      detail: '80% confidence · Confirm the signs before treating.',
+      steps: Array(8).fill('s'.repeat(500)),
+    }),
+    { checks: [] },
   ];
   for (const variant of variants) {
     const saved = { ...plant, ...variant, id: ID };
@@ -113,6 +121,17 @@ test('every field is checked', async () => {
     waterings: [undefined, null, {}, [2, 1], ['1'], [null], [1.5], [9e15], [-9e15]],
     dateOnly: [null, [], 'x', { a: '2026-01-01' }, { '01': '2026-01-01' }, { 1: '2026-02-30' }, { 1: '<b>' }, { 1: 5 }],
     soilCheck: [null, {}, { feel: 'soggy', at: 1 }, { feel: 'dry' }, { feel: 'dry', at: 1, recheck: 'x' }],
+    checks: [
+      null,
+      {},
+      [null],
+      [{ at: 1, heading: 'a' }],
+      [{ at: 'x', heading: 'a', detail: 'b' }],
+      [{ at: 1, heading: 'a', detail: 'b', steps: 'c' }],
+      [{ at: 1, heading: 'a', detail: 'b', steps: [7] }],
+      [{ at: 1, heading: 'a', detail: 'b'.repeat(501) }],
+      [{ at: 1, heading: 'a', detail: 'b' }, { at: 1, heading: 'c', detail: 'd' }],
+    ],
     photo: [undefined, '', 'not base64!', btoa('GIF89a'), 7, {}],
   };
   for (const [field, values] of Object.entries(bad)) for (const value of values) await refuse({ [field]: value });

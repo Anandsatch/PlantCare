@@ -106,6 +106,7 @@ async function run() {
       ...more,
     });
     const noon = Date.parse('2026-02-22T12:00:00-05:00');
+    const checks = [{ at: now - 5000, heading: HOSTILE, detail: '80% confidence', steps: ['Check the leaves'] }];
     const old = await phone();
     const link = (page) => page.getByRole('link', { name: 'Back up or restore' });
     const saveButton = (page) => page.getByRole('button', { name: /^Back up/ });
@@ -118,7 +119,7 @@ async function run() {
 
     // Back up through the share sheet.
     await put(old, [
-      plant(ROSE, 'Rosie', { interval: 9, waterings: [noon, now - 3 * 86400000], dateOnly: { [noon]: '2026-02-22' } }),
+      plant(ROSE, 'Rosie', { interval: 9, waterings: [noon, now - 3 * 86400000], dateOnly: { [noon]: '2026-02-22' }, checks }),
       plant(FERN, HOSTILE, { soilCheck: { feel: 'dry', at: now - 1000, recheck: now - 2000 }, photo: null }),
     ]);
     await old.locator('.back').click();
@@ -137,8 +138,9 @@ async function run() {
     const status = old.locator('#backup [role="status"]').first();
     assert.equal(await status.textContent(), '');
     await old.evaluate(() => (window.shareResult = 'DataError'));
-    await saveButton(old).click();
-    await old.getByText('Couldn’t share the backup file. Try again.').waitFor();
+    // A share the browser refuses becomes a download.
+    await Promise.all([old.waitForEvent('download'), saveButton(old).click()]);
+    await old.getByText(/Backup file downloaded/).waitFor();
     await old.evaluate(() => (window.shareResult = null));
     await saveButton(old).dblclick();
     await old.getByText(/Backup file sent/).waitFor();
