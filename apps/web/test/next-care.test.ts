@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { activeSoilCheck, nextChange, status, type Plant, type SoilFeel } from '../src/garden';
+import { activeSoilCheck, byUrgency, nextChange, status, type Plant, type SoilFeel } from '../src/garden';
 import { nextCare } from '../src/next-care';
 
 const originalZone = process.env.TZ;
@@ -191,3 +191,16 @@ for (const zone of [
     });
   });
 }
+
+test('All set is in the order of the dates it shows', () => {
+  const now = local(12, 24);
+  // Watering is due sooner for the first plant, but its soil check comes later.
+  const garden: Plant[] = [
+    { ...plant, id: 'a', name: 'No schedule', species: 'calathea', waterings: [local(12, 24, 9)] },
+    { ...plant, id: 'b', name: 'Long interval', interval: 20, waterings: [local(12, 15)] },
+  ];
+  expect(byUrgency(garden, null, now).map((p) => nextCare(p, null, now))).toEqual([
+    'Check the soil tomorrow',
+    'Check the soil Dec 28',
+  ]);
+});
