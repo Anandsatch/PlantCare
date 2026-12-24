@@ -1,9 +1,11 @@
 import { expect, test } from 'bun:test';
 import {
   activeSoilCheck,
+  answerSoil,
   baseDays,
   byUrgency,
   daysLate,
+  dueAt,
   pastTime,
   record,
   recordPast,
@@ -35,11 +37,11 @@ test('picker names use the watering table', () => {
 });
 test('elapsed days survive DST and timezone changes', () => {
   const t = Date.parse('2026-03-07T12:00:00-05:00');
-  const p = { ...plant, interval: 1, waterings: [t] };
-  expect(status(p, null, t + day / 2 - 1)).toBe('skip');
-  expect(status(p, null, t + day / 2)).toBe('check_soil');
-  expect(status(p, null, Date.parse('2026-03-08T12:00:00-04:00'))).toBe('check_soil');
-  expect(status(p, null, Date.parse('2026-03-09T02:00:00+09:00'))).toBe('water');
+  const p = { ...plant, interval: 4, waterings: [t] };
+  expect(status(p, null, t + 2 * day - 1)).toBe('skip');
+  expect(status(p, null, t + 2 * day)).toBe('check_soil');
+  expect(status(p, null, Date.parse('2026-03-10T12:00:00-04:00'))).toBe('check_soil');
+  expect(status(p, null, Date.parse('2026-03-12T02:00:00+09:00'))).toBe('water');
 });
 test('rain and heat adjust outdoor care only', () => {
   const forecast = (mm: number, temp: number): NonNullable<Parameters<typeof status>[1]> => {
@@ -159,7 +161,8 @@ test('soil waits use elapsed time across DST and time zones, and ignore future c
 
 test('days late is today’s date minus the due date', () => {
   const p = { ...plant, waterings: [+new Date(2026, 2, 1, 15)] }; // Pothos, due March 11 at 3 pm.
-  expect(daysLate(p, null, +new Date(2026, 2, 11, 14))).toBeNull();
+  expect(daysLate(p, null, +new Date(2026, 2, 10, 23, 59))).toBeNull();
+  expect(daysLate(p, null, +new Date(2026, 2, 11, 14))).toBe(0);
   expect(daysLate(p, null, +new Date(2026, 2, 11, 16))).toBe(0);
   // The date changed, although only nine hours have passed.
   expect(daysLate(p, null, +new Date(2026, 2, 12, 0, 5))).toBe(1);
@@ -209,4 +212,85 @@ test('undo restores what changed and keeps newer entries', () => {
   const damp = checked('damp', 8 * day);
   expect(revert(damp, { before: plant, after: damp }).soilCheck).toBeUndefined();
   expect(revert(checked('wet', 9 * day), { before: plant, after: damp }).soilCheck?.feel).toBe('wet');
+});
+
+test('a plant without a schedule rests after watering, then asks for a soil check', () => {
+  const at = +new Date(2026, 2, 1, 9);
+  for (const [species, days] of [
+    ['boston_fern', 3],
+    ['calathea', 4],
+    ['philodendron', 5],
+    ['string_of_pearls', 7],
+    ['aloe_vera', 10],
+    ['jade_plant', 10],
+    ['succulent_other', 10],
+    ['cactus', 14],
+    ['species_unknown', 5],
+    ['a_plant_only_the_ai_knows', 5],
+  ] as const) {
+    const p = record({ ...plant, species, waterings: [] }, at);
+    expect(status(p, null, at)).toBe('skip');
+    expect(status(p, null, at + days * day - 1)).toBe('skip');
+    expect(status(p, null, at + days * day)).toBe('check_soil');
+    expect(dueAt(p, null, at)).toBe(at + days * day);
+    expect(status({ ...p, waterings: [] }, null, at)).toBe('check_soil');
+    // The rest is a guess, so soil found dry later counts from the check, not from the rest.
+    const later = at + 20 * day;
+    expect(daysLate(answerSoil(p, 'dry', later), null, later)).toBe(0);
+  }
+  // A personal interval replaces the rest.
+  expect(status({ ...plant, species: 'cactus', interval: 4, waterings: [at] }, null, at + 4 * day)).toBe('water');
+});
+test('a plant needs water from the start of its due date', () => {
+  const p = { ...plant, waterings: [+new Date(2026, 5, 1, 19)] }; // Pothos, due June 11 at 7 pm.
+  expect(status(p, null, +new Date(2026, 5, 10, 23, 59))).toBe('check_soil');
+  expect(status(p, null, +new Date(2026, 5, 11, 0, 0))).toBe('water');
+  expect(daysLate(p, null, +new Date(2026, 5, 11, 8))).toBe(0);
+  expect(daysLate(p, null, +new Date(2026, 5, 12, 8))).toBe(1);
+  // Rain moves the due date of an outdoor plant, and the morning with it.
+  const rainy = { precipitation_sum_mm: 9, temperature_max_c: 10 };
+  expect(status(p, { daily: [rainy, rainy] }, +new Date(2026, 5, 11, 8))).toBe('check_soil');
+  expect(status(p, { daily: [rainy, rainy] }, +new Date(2026, 5, 13, 8))).toBe('water');
+  // Damp soil still postpones it.
+  const damp = answerSoil(p, 'damp', +new Date(2026, 5, 11, 8));
+  expect(status(damp, null, +new Date(2026, 5, 11, 9))).toBe('skip');
+  // Watered in the evening and due the next day: ready that morning, although under half the time has passed.
+  const daily = { ...p, interval: 1 };
+  expect(status(daily, null, +new Date(2026, 5, 1, 23))).toBe('skip');
+  expect(status(daily, null, +new Date(2026, 5, 2, 6))).toBe('water');
+});
+test('waiting as advised after damp or wet soil does not count as late', () => {
+  const on = (date: number, hour = 9) => +new Date(2026, 5, date, hour);
+  const p = { ...plant, waterings: [on(1)] }; // Pothos, due June 11. Damp waits 3 days, wet waits 5.
+  const damp = answerSoil(p, 'damp', on(11));
+  expect(daysLate(answerSoil(damp, 'dry', on(14)), null, on(14))).toBe(0);
+  expect(daysLate(answerSoil(damp, 'dry', on(16)), null, on(16))).toBe(2);
+  expect(daysLate(answerSoil(damp, 'dry', on(14)), null, on(15))).toBe(1);
+  // Checked before the suggested date.
+  expect(daysLate(answerSoil(damp, 'dry', on(12)), null, on(12))).toBe(0);
+  // Damp twice in a row counts from the last suggestion, and answering Dry again keeps it.
+  const wet = answerSoil(damp, 'wet', on(14));
+  const dry = answerSoil(wet, 'dry', on(19));
+  expect(daysLate(dry, null, on(19))).toBe(0);
+  expect(daysLate(answerSoil(dry, 'dry', on(20)), null, on(20))).toBe(1);
+  // Damp early on never makes a plant late before its own schedule does.
+  const early = answerSoil(p, 'damp', on(5));
+  expect(daysLate(answerSoil(early, 'dry', on(12)), null, on(12))).toBe(1);
+  // Without a damp or wet answer, the schedule still counts.
+  expect(daysLate(answerSoil(p, 'dry', on(14)), null, on(14))).toBe(3);
+});
+test('a 25-hour day does not ask for water again on the day of a watering', () => {
+  const zone = process.env.TZ;
+  process.env.TZ = 'America/New_York';
+  try {
+    // One day after 12:10 am on November 1 is 11:10 pm the same date.
+    const t = Date.parse('2026-11-01T00:10:00-04:00');
+    const p = { ...plant, interval: 1, waterings: [t] };
+    expect(new Date(t + day).getDate()).toBe(1);
+    expect(status(p, null, t + 60_000)).toBe('skip');
+    expect(status(p, null, t + day)).toBe('water');
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
 });
