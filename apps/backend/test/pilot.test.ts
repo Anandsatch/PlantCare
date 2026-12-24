@@ -270,6 +270,54 @@ describe('Private web pilot', () => {
     expect(prompt).not.toContain('species_unknown');
   });
 
+  const answer = (model: string) =>
+    Response.json({
+      model,
+      choices: [{ message: { content: JSON.stringify({ species_slug: 'zz_plant', confidence: 96 }) } }],
+    });
+  const sent = (call: unknown[]) => {
+    const init = call[1] as RequestInit;
+    return {
+      host: new URL(String(call[0])).host,
+      key: new Headers(init.headers).get('Authorization'),
+      body: JSON.parse(String(init.body)),
+    };
+  };
+
+  it('asks Google first when it has a key, without sending that key anywhere else', async () => {
+    const { request, env } = fixtures();
+    env.GOOGLE_API_KEY = 'google-test-only';
+    const calls = vi.spyOn(globalThis, 'fetch').mockResolvedValue(answer('gemini-fixture'));
+    const res = await request('/api/identify', imageHeaders);
+    expect(res.headers.get('X-Vision-Model')).toBe('gemini-fixture');
+    expect(calls).toHaveBeenCalledTimes(1);
+    const { host, key, body } = sent(calls.mock.calls[0]);
+    expect(host).toBe('generativelanguage.googleapis.com');
+    expect(key).toBe('Bearer google-test-only');
+    expect(body.model).toMatch(/flash-lite/);
+    // OpenRouter-only fields would be rejected.
+    expect(body.provider).toBeUndefined();
+  });
+
+  it.each([429, 404, 503])('falls back to the free OpenRouter models when Google answers %i', async (status) => {
+    const { request, env } = fixtures();
+    env.GOOGLE_API_KEY = 'google-test-only';
+    const calls = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(new Response('', { status }))
+      .mockResolvedValueOnce(new Response('', { status }))
+      .mockResolvedValueOnce(answer('fixture/vision:free'));
+    const res = await request('/api/identify', imageHeaders);
+    expect(await res.json()).toMatchObject({ ok: true, data: { species_slug: 'zz_plant' } });
+    const [first, second, third] = calls.mock.calls.map(sent);
+    expect(first.body.model).not.toBe(second.body.model);
+    expect(third).toMatchObject({
+      host: 'openrouter.ai',
+      key: 'Bearer test-only',
+      body: { provider: { max_price: { prompt: 0, completion: 0, image: 0, request: 0 } } },
+    });
+  });
+
   it('never retries on no credit, malformed content or timeout and redacts upstream errors', async () => {
     const { request } = fixtures();
     const upstream = vi

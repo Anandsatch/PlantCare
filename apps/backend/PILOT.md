@@ -38,14 +38,18 @@ so use synthetic locations. Run the tests for mocked success and error paths.
   (8–128 characters) and a multipart `image` file. The device ID has no
   authority over access or limits. The maximum envelope is 9 MiB, the file
   limit is 8 MiB, and the client prepares a resized, metadata-free JPEG.
-  OpenRouter and its selected provider receive that image. Only use test
+  Google, or OpenRouter and its selected provider, receive that image. Only use test
   images cleared for that purpose.
 - One SQLite-backed Durable Object reserves quota atomically before calls.
   The two vision routes share four attempts per UTC minute and 40 per UTC
   day. Weather has separate limits of 12 per minute and 240 per day.
   Malformed and failed attempts count. A full window returns 429 with
   `Retry-After`. A failed counter never grants access.
-- Each image request makes one OpenRouter call of at most 22 seconds, and up to
+- Each image request first asks Google's free Gemini Flash-Lite models directly, at
+  most 8 seconds each. A Google request can't carry a price cap, so use a key from
+  a project with billing off. Google may use free-tier photos to improve its
+  products. Set `GOOGLE_API_KEY` to `disabled` to skip this step.
+- If Google fails, it makes one OpenRouter call of at most 22 seconds, and up to
   two more if the free models quickly report they are busy. Each call lists up to
   three free image models, and OpenRouter
   [moves to the next](https://openrouter.ai/docs/guides/routing/model-fallbacks)
@@ -68,8 +72,8 @@ so use synthetic locations. Run the tests for mocked success and error paths.
    Check the target account and URL before a live release.
 2. Use the pilot config for all release operations. Confirm HTTPS and the
    isolated Worker name. Store a random 20–128 character printable ASCII
-   password (no spaces) and dedicated restricted provider key in the
-   approved secret store. Provision `PILOT_PASSWORD` and `OPENROUTER_API_KEY`
+   password (no spaces) and dedicated restricted provider keys in the
+   approved secret store. Provision `PILOT_PASSWORD`, `OPENROUTER_API_KEY` and `GOOGLE_API_KEY`
    through the Worker secret interface. Never put real values in source,
    CLI arguments, browser storage or plaintext config. Verify the KV,
    Durable Object migration and asset bindings on the selected account.

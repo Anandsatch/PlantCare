@@ -11,13 +11,16 @@
 // buffer for no UX win.
 
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
+// Google accepts the same request shape here.
+const GOOGLE_URL = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
 
 export const FREE_MODEL = 'meta-llama/llama-3.2-11b-vision-instruct:free';
 export const PAID_MODEL = 'anthropic/claude-3.5-sonnet';
 
 const FREE_TIMEOUT_MS = 12_000;
 const PAID_TIMEOUT_MS = 25_000;
-// Good free answers have taken 13 seconds. The web client gives up at 30.
+// Gemini usually answers in 1 to 3 seconds. Free OpenRouter models have taken 13.
+const GEMINI_TIMEOUT_MS = 8_000;
 const PILOT_TIMEOUT_MS = 22_000;
 
 export type CallResult =
@@ -41,40 +44,60 @@ export type CallArgs =
   | (CallArgsCommon & { kind: 'text'; userMessage: string });
 
 export function callFree(args: CallArgs): Promise<CallResult> {
-  return callOpenRouter(args, FREE_MODEL, FREE_TIMEOUT_MS);
+  return callModel(args, { model: FREE_MODEL }, FREE_TIMEOUT_MS);
 }
 
 export function callPaid(args: CallArgs): Promise<CallResult> {
-  return callOpenRouter(args, PAID_MODEL, PAID_TIMEOUT_MS);
+  return callModel(args, { model: PAID_MODEL }, PAID_TIMEOUT_MS);
 }
 
 // Web pilot: free, image-capable models in order of preference. OpenRouter moves
 // to the next when one is busy or down, within the same request. It takes at most
-// three, and refuses the whole list if one is retired. Gemma is first because a
-// personal Google key added in OpenRouter gives it its own free allowance. The
-// larger Gemma 31B timed out on every photo tried, so it is left out.
+// three, and refuses the whole list if one is retired. The larger Gemma 31B
+// timed out on every photo tried, so it is left out.
 export const PILOT_MODELS = [
   'google/gemma-4-26b-a4b-it:free',
   'nvidia/nemotron-3.5-super-vl:free',
   'particle-ai/particle-1:free',
 ];
 
-// A separate entry point keeps the native app's model selection and
+type VisionArgs = Extract<CallArgs, { kind: 'vision' }>;
+
+// Separate entry points keep the native app's model selection and
 // escalation semantics intact.
-export function callPilotVision(args: Extract<CallArgs, { kind: 'vision' }>): Promise<CallResult> {
-  return callOpenRouter(args, PILOT_MODELS, PILOT_TIMEOUT_MS);
+export function callPilotVision(args: VisionArgs, timeLeftMs: number): Promise<CallResult> {
+  const fields = {
+    models: PILOT_MODELS,
+    // Reasoning counts against max_tokens and can leave the answer empty.
+    max_tokens: 2000,
+    reasoning: { enabled: false },
+    provider: {
+      allow_fallbacks: false,
+      max_price: { prompt: 0, completion: 0, image: 0, request: 0 },
+    },
+  };
+  return callModel(args, fields, Math.min(PILOT_TIMEOUT_MS, timeLeftMs), { url: OPENROUTER_URL });
 }
 
-async function callOpenRouter(
+// Google's free tier, fastest first. A request can't carry a price cap here, so
+// the key must come from a Google project with billing off.
+export const GEMINI_MODELS = ['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite'];
+
+export function callGemini(args: VisionArgs, model: string): Promise<CallResult> {
+  return callModel(args, { model, max_tokens: 2000 }, GEMINI_TIMEOUT_MS, { url: GOOGLE_URL });
+}
+
+/** `pilot` sets the endpoint, refuses redirects and reports which model answered. */
+async function callModel(
   args: CallArgs,
-  model: string | string[],
+  fields: object,
   timeoutMs: number,
+  pilot?: { url: string },
 ): Promise<CallResult> {
   // Caller already abandoned us — don't even open the socket.
   if (args.signal?.aborted) {
     return { ok: false, reason: 'aborted', latency_ms: 0 };
   }
-  const pilot = Array.isArray(model);
   const fetchImpl = args.fetchImpl ?? fetch;
   const controller = new AbortController();
   const onCallerAbort = () => controller.abort();
@@ -84,7 +107,7 @@ async function callOpenRouter(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const start = Date.now();
   try {
-    const res = await fetchImpl(OPENROUTER_URL, {
+    const res = await fetchImpl(pilot?.url ?? OPENROUTER_URL, {
       method: 'POST',
       ...(pilot && { redirect: 'manual' as const }),
       headers: {
@@ -92,16 +115,7 @@ async function callOpenRouter(
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        ...(pilot ? { models: model } : { model }),
-        ...(pilot && {
-          // Reasoning counts against max_tokens and can leave the answer empty.
-          max_tokens: 2000,
-          reasoning: { enabled: false },
-          provider: {
-            allow_fallbacks: false,
-            max_price: { prompt: 0, completion: 0, image: 0, request: 0 },
-          },
-        }),
+        ...fields,
         messages: [
           { role: 'system', content: args.systemPrompt },
           { role: 'user', content: buildUserContent(args) },
