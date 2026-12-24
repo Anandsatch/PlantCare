@@ -477,6 +477,20 @@ button.chip {
 .detail .plain {
   margin-right: 1.25rem;
 }
+.detail .bar {
+  flex-wrap: nowrap;
+}
+.detail h1 {
+  min-width: 0;
+}
+.detail .bar .plain {
+  min-width: 44px;
+  margin: 0;
+  justify-content: end;
+}
+.plant-form .cancel {
+  justify-self: center;
+}
 .error:empty {
   display: none;
 }
@@ -486,17 +500,17 @@ button.chip {
 #photos {
   margin: 1.3rem 0;
 }
-#create {
+.plant-form {
   display: grid;
   gap: 1.1rem;
 }
-#create > label,
+.plant-form > label,
 legend {
   font-weight: 600;
   font-size: 0.94rem;
 }
 #day,
-#create input:not([type='radio']),
+.plant-form input:not([type='radio']),
 select {
   display: block;
   width: 100%;
