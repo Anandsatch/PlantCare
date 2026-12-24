@@ -135,7 +135,7 @@ describe('Photo requests', () => {
       [async () => new Response('hidden', { status: 401 }), /Sign in to check this plant/],
       [async () => new Response('hidden', { status: 429 }), /limit/],
       [async () => new Response('hidden', { status: 503 }), /unavailable/],
-      [async () => Response.json({ message: 'quota_unavailable' }, { status: 503 }), /limit/],
+      [async () => Response.json({ message: 'provider_busy' }, { status: 503 }), /busy/],
       [async () => new Response('hidden', { status: 504 }), /timed out/],
       [async () => new Response('hidden'), /unavailable/],
       [

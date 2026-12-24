@@ -45,12 +45,16 @@ so use synthetic locations. Run the tests for mocked success and error paths.
   day. Weather has separate limits of 12 per minute and 240 per day.
   Malformed and failed attempts count. A full window returns 429 with
   `Retry-After`. A failed counter never grants access.
-- Each image request gets at most one 12-second OpenRouter call through
-  [the free router](https://openrouter.ai/docs/guides/routing/routers/free-models-router).
+- Each image request makes one OpenRouter call of at most 22 seconds, and up to
+  two more if the free models quickly report they are busy. Each call lists up to
+  three free image models, and OpenRouter
+  [moves to the next](https://openrouter.ai/docs/guides/routing/model-fallbacks)
+  when one is busy or down. If a listed model is retired, every request fails
+  with 502 until `PILOT_MODELS` is updated.
   [Provider settings](https://openrouter.ai/docs/guides/routing/provider-selection)
   set prompt, completion, request and image price ceilings to zero. No
-  automatic retries or paid upgrades. A free vision model may be unavailable.
-  Provider quota failures return 503, timeouts 504 and invalid output 502.
+  paid upgrades. A free vision model may be unavailable.
+  A busy or briefly unavailable provider returns 503, timeouts 504 and invalid output 502.
   These limits cover model usage only. Check hosting quotas separately.
 - Wrangler provisions a dedicated weather KV binding. Its cache stores
   approximate location keys for one hour. The pilot disables Worker
