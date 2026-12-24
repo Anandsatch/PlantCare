@@ -143,6 +143,31 @@ export function dueAt(p: Plant, weather: WateringEngineWeather | null, nowMs = D
   return Math.min(check.at, recheck === undefined ? (scheduled ?? Infinity) : Math.max(recheck, scheduled ?? recheck));
 }
 
+/**
+ * The next time status() changes by itself, and what it changes to. Null if it stays as it is.
+ * An outdoor plant on the automatic schedule is worked out with the forecast given here.
+ */
+export function nextChange(p: Plant, weather: WateringEngineWeather | null, nowMs = Date.now()) {
+  const last = p.waterings.at(-1);
+  const scheduled = scheduledAt(p, weather);
+  // Every moment at which status() can change. A check dated in the future starts counting then.
+  const check = p.soilCheck && activeSoilCheck(p, Math.max(nowMs, p.soilCheck.at));
+  const times = [p.soilCheck?.at, check?.until];
+  if (last != null && scheduled === null) times.push(last + restDays(p) * DAY);
+  else if (last != null && scheduled !== null) {
+    const due = new Date(scheduled);
+    const dueDayStarts = +new Date(due.getFullYear(), due.getMonth(), due.getDate());
+    // Half the interval, the start of the due date and the end of the interval.
+    times.push((last + scheduled) / 2, dueDayStarts, scheduled);
+  }
+  const current = status(p, weather, nowMs);
+  for (const at of times.filter((t): t is number => t != null && t > nowMs).sort((a, b) => a - b)) {
+    const state = status(p, weather, at);
+    if (state !== current) return { at, state };
+  }
+  return null;
+}
+
 /** Today's date minus the date the plant was due. Null unless it needs water now. */
 export function daysLate(p: Plant, weather: WateringEngineWeather | null, nowMs = Date.now()) {
   if (status(p, weather, nowMs) !== 'water') return null;

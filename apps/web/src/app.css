@@ -578,8 +578,13 @@ input[type='radio'] {
   margin: 0.85rem 0;
 }
 #last,
+#next,
 #advice {
   font-size: 0.93rem;
+}
+#next,
+.row .next {
+  color: var(--ink);
 }
 .ledger {
   margin: 1.6rem 0;

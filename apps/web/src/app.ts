@@ -25,6 +25,7 @@ import {
   type Plant,
   type SoilFeel,
 } from './garden';
+import { nextCare } from './next-care';
 import { mountPhotos } from './photos';
 import { gardenLabel, getWeather, mountWeather, refreshWeather, weatherNote } from './weather';
 
@@ -222,7 +223,7 @@ function home() {
         escaped(p.name) +
         '</a></h3><span class="species">' +
         escaped(p.label) +
-        '</span><small></small></div><div class="state"></div>';
+        '</span><small></small><small class="next"></small></div><div class="state"></div>';
       return [p.id, row];
     }),
   );
@@ -357,6 +358,7 @@ function home() {
         button?.setAttribute('aria-label', button.textContent + ', ' + p.name);
       }
       row.querySelector('small')!.textContent = last(p);
+      row.querySelector('.next')!.textContent = nextCare(p, weather);
     }
     const next = sorted.map(({ p, state }) => state + p.id).join();
     if (next !== order) {
@@ -612,7 +614,7 @@ function detail(initial: Plant) {
     ' · ' +
     (p.indoor ? 'Indoors' : 'Outdoors') +
     '</p>' +
-    '<div id="verdict" tabindex="-1"></div><div id="soil" class="soil" hidden></div><p id="advice" role="status"></p>' +
+    '<div id="verdict" tabindex="-1"></div><div id="soil" class="soil" hidden></div><p id="next"></p><p id="advice" role="status"></p>' +
     '<button id="soilFirst" class="plain" hidden>Check the soil first</button>' +
     '<button id="undoSoil" class="plain" hidden>Undo soil check</button>' +
     '<button id="location" class="plain" hidden>Garden weather</button></div></section>' +
@@ -739,6 +741,9 @@ function detail(initial: Plant) {
           (state === 'skip' ? 'again ' + dayName(dueAt(p, getWeather()) ?? Date.now()) : 'before watering') +
           '.';
     if (el('advice').textContent !== advice) el('advice').textContent = advice;
+    // After a soil check, or with no schedule, the advice already says when to check.
+    const coming = check || !(p.interval ?? baseDays(p)) ? '' : nextCare(p, getWeather());
+    el('next').textContent = coming && coming + '.';
     el('last').textContent = last(p);
     el('week').innerHTML = week(p.waterings, new Date(), p.dateOnly)
       .map(
