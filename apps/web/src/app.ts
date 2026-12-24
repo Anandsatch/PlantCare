@@ -10,8 +10,9 @@ import {
   localDay,
   pastTime,
   readGarden,
+  restoreSoilCheck,
   savePlant,
-  saveSoilCheck,
+  saveSoilAnswer,
   status,
   undo,
   usesWeather,
@@ -577,14 +578,14 @@ function detail(initial: Plant) {
     buttons.forEach((b) => (b.disabled = true));
     setTimeout(() => buttons.forEach((b) => (b.disabled = false)), 500);
   }
-  async function changeSoil(check: Plant['soilCheck']) {
+  async function changeSoil(save: () => Promise<Plant>) {
     if (savingSoil) return;
     savingSoil = true;
     try {
-      const saved = await saveSoilCheck(p.id, check);
+      const saved = await save();
       if (!soil.isConnected) return;
       p = saved;
-      showSoil(check && check.feel === 'dry' && panel !== 'closed' ? 'dry' : 'closed');
+      showSoil(p.soilCheck?.feel === 'dry' && panel !== 'closed' ? 'dry' : 'closed');
       renderCare();
     } catch {
       if (!soil.isConnected) return;
@@ -610,14 +611,14 @@ function detail(initial: Plant) {
   el('undoSoil').onclick = async () => {
     const undone = p.soilCheck;
     showSoil('closed');
-    await changeSoil(previousCheck);
+    await changeSoil(() => restoreSoilCheck(p.id, previousCheck));
     if (p.soilCheck !== undone) previousCheck = undefined;
   };
   soil.onclick = async (event) => {
     const { feel, act } = (event.target as Element).closest<HTMLElement>('button')?.dataset ?? {};
     if (feel) {
       const before = p.soilCheck;
-      await changeSoil({ feel: feel as SoilFeel, at: Date.now() });
+      await changeSoil(() => saveSoilAnswer(p.id, feel as SoilFeel));
       if (p.soilCheck !== before) previousCheck = before;
     } else if (act === 'later') {
       showSoil('closed');
@@ -652,7 +653,9 @@ function detail(initial: Plant) {
           baseDays(p) +
           ' days. ' +
           (usesWeather(p) ? weatherNote() : 'Check the soil before watering.')
-        : 'No preset schedule for this species. Check the soil before watering.';
+        : 'No preset schedule for this species. Check the soil ' +
+          (state === 'skip' ? 'again ' + dayName(dueAt(p, getWeather()) ?? Date.now()) : 'before watering') +
+          '.';
     if (el('advice').textContent !== advice) el('advice').textContent = advice;
     el('last').textContent = last(p);
     el('week').innerHTML = week(p.waterings, new Date(), p.dateOnly)

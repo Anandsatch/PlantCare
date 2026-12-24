@@ -191,6 +191,39 @@ async function run() {
     await page.getByText('Check the soil first').click();
     await answer(/^Damp/).click();
     await chip.getByText('All set').waitFor();
+    // Due at the end of today: it needs water from the start of the day.
+    const tonight = await page.evaluate(() => {
+      const date = new Date();
+      return +new Date(date.getFullYear(), date.getMonth(), date.getDate(), 23, 59, 59, 999);
+    });
+    await saved({ waterings: [tonight - 10 * 86400000], soilCheck: undefined });
+    await page.reload();
+    await chip.getByText('Water today').waitFor();
+    // Waiting for the date we suggested is not late.
+    const now = Date.now();
+    await saved({
+      waterings: [now - 13 * 86400000],
+      soilCheck: { feel: 'damp', at: now - 3 * 86400000 - 1000 },
+    });
+    await page.reload();
+    await ask.click();
+    await answer(/^Dry/).click();
+    await soil.getByText('Time to water').waitFor();
+    await answer('I’ll do it later').click();
+    await chip.getByText('Water today').waitFor();
+    await page.getByText('Undo soil check').click();
+    await ask.waitFor();
+    assert.equal((await saved()).soilCheck.feel, 'damp');
+    // A species without a schedule rests after watering.
+    const { species } = await saved();
+    await saved({ species: 'aloe_vera', waterings: [], soilCheck: undefined });
+    await page.reload();
+    await ask.waitFor();
+    await page.locator('#water').click();
+    await chip.getByText('All set').waitFor();
+    await page.getByText(/No preset schedule for this species\. Check the soil again on /).waitFor();
+    await take(page, 'resting');
+    await saved({ species });
     await saved({ waterings, soilCheck: undefined });
     await page.reload();
     assert.equal(await page.locator('#history li').count(), 1);
@@ -372,7 +405,7 @@ async function run() {
     assert.equal(await page.locator('#history li').count(), 2);
     await page.getByText('Last watered today').waitFor();
     await page.reload();
-    await page.locator('#verdict').getByText('Check soil').waitFor();
+    await page.locator('#verdict').getByText('All set').waitFor();
     await page.locator('#past summary').click();
     await page.fill('#day', previous);
     await page.click('#saveDay');

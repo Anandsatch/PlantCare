@@ -18,7 +18,7 @@ export type Plant = {
   dateOnly?: Record<number, string>;
   photo: ArrayBuffer | null;
   /** The latest soil check. A newer watering removes it. */
-  soilCheck?: { feel: SoilFeel; at: number };
+  soilCheck?: { feel: SoilFeel; at: number; recheck?: number }; // `recheck`: see answerSoil.
 };
 
 const aliases = new Map(
@@ -56,6 +56,20 @@ const WAIT = {
   damp: { share: 0.25, min: 2, noSchedule: 3 },
   wet: { share: 0.5, min: 3, noSchedule: 5 },
 };
+// How long a species without a schedule rests after watering, before the next soil check.
+// Starting guesses for the field trial. Any other plant counts as wet soil.
+const REST: Record<string, number> = {
+  boston_fern: 3,
+  calathea: 4,
+  string_of_pearls: 7,
+  aloe_vera: 10,
+  jade_plant: 10,
+  succulent_other: 10,
+  cactus: 14,
+};
+const restDays = (p: Plant) =>
+  Object.prototype.hasOwnProperty.call(REST, p.species) ? REST[p.species] : WAIT.wet.noSchedule;
+
 /** The soil check that currently decides the plant's status. `until` is null for dry soil. */
 export function activeSoilCheck(p: Plant, nowMs = Date.now()) {
   // Ignore a check dated in the future (the phone clock was wrong).
@@ -68,11 +82,39 @@ export function activeSoilCheck(p: Plant, nowMs = Date.now()) {
   return { feel, at, until: at + days * DAY };
 }
 
+/** Save an answer. Dry soil keeps the recheck date the last damp or wet answer gave, so waiting for it isn't late. */
+export function answerSoil(p: Plant, feel: SoilFeel, at: number): Plant {
+  const recheck = feel === 'dry' ? (activeSoilCheck(p, at)?.until ?? p.soilCheck?.recheck) : undefined;
+  return { ...p, soilCheck: recheck === undefined ? { feel, at } : { feel, at, recheck } };
+}
+
+/** When the watering schedule runs out. Null without a schedule or a watering to count from. */
+function scheduledAt(p: Plant, weather: WateringEngineWeather | null) {
+  const base = p.interval ?? baseDays(p);
+  const last = p.waterings.at(-1);
+  if (base == null || last == null) return null;
+  // The same interval the engine uses, so the two never disagree.
+  return last + (weather && usesWeather(p) ? applyWeatherModifier(base, weather) : base) * DAY;
+}
+// Local dates as whole numbers. UTC days are all 24 hours, so clock changes can't shift a count.
+const dateNumber = (ms: number) => {
+  const date = new Date(ms);
+  return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY;
+};
+
 export function status(p: Plant, weather: WateringEngineWeather | null, nowMs = Date.now()) {
   const check = activeSoilCheck(p, nowMs);
   if (check) {
     if (check.until === null) return 'water';
     return nowMs < check.until ? 'skip' : 'check_soil';
+  }
+  const last = p.waterings.at(-1);
+  const scheduled = scheduledAt(p, weather);
+  if (last != null && scheduled === null && nowMs < last + restDays(p) * DAY) return 'skip';
+  // The engine counts exact hours. Someone who looks in the morning needs to know about the whole day.
+  if (last != null && scheduled !== null) {
+    const today = dateNumber(nowMs);
+    if (dateNumber(scheduled) === today && dateNumber(last) < today) return 'water';
   }
   return computeWateringStatus({
     plant: {
@@ -80,23 +122,25 @@ export function status(p: Plant, weather: WateringEngineWeather | null, nowMs = 
       is_indoor: p.indoor,
       override_interval_days: p.interval,
     },
-    lastWateredAt: p.waterings.at(-1) ?? null,
+    lastWateredAt: last ?? null,
     nowMs,
     weather,
   });
 }
 
-/** When the plant next needs a look, or when it first needed water. Null without a schedule to count from. */
+/** When the plant next needs a look, or when it first needed water. Null without a watering to count from. */
 export function dueAt(p: Plant, weather: WateringEngineWeather | null, nowMs = Date.now()) {
   const check = activeSoilCheck(p, nowMs);
   if (check?.until != null) return check.until;
-  const base = p.interval ?? baseDays(p);
-  const last = p.waterings.at(-1);
-  // The same interval the status uses, so the two never disagree.
-  const days = base != null && weather && usesWeather(p) ? applyWeatherModifier(base, weather) : base;
-  const schedule = days == null || last == null ? null : last + days * DAY;
+  const scheduled = scheduledAt(p, weather);
+  if (!check) {
+    const last = p.waterings.at(-1);
+    return scheduled ?? (last == null ? null : last + restDays(p) * DAY);
+  }
   // Dry soil can call for water before the schedule does, but never makes a late plant look on time.
-  return check ? Math.min(check.at, schedule ?? Infinity) : schedule;
+  // A recheck date we gave postpones the schedule.
+  const recheck = p.soilCheck?.recheck;
+  return Math.min(check.at, recheck === undefined ? (scheduled ?? Infinity) : Math.max(recheck, scheduled ?? recheck));
 }
 
 /** Today's date minus the date the plant was due. Null unless it needs water now. */
@@ -104,12 +148,7 @@ export function daysLate(p: Plant, weather: WateringEngineWeather | null, nowMs 
   if (status(p, weather, nowMs) !== 'water') return null;
   const due = dueAt(p, weather, nowMs);
   if (due === null) return 0;
-  // Count dates, not hours. UTC days are all 24 hours, so clock changes can't shift the count.
-  const day = (ms: number) => {
-    const date = new Date(ms);
-    return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / DAY;
-  };
-  return Math.max(0, day(nowMs) - day(due));
+  return Math.max(0, dateNumber(nowMs) - dateNumber(due));
 }
 
 const RANK = { water: 0, check_soil: 1, skip: 2 };
@@ -231,7 +270,14 @@ export const water = (id: string, day?: string) =>
     (p) => (day === undefined ? record(p, Date.now()) : recordPast(p, day)),
     (before, plant) => ({ plant, added: plant.waterings.length > before.waterings.length }),
   );
-export const saveSoilCheck = (id: string, soilCheck: Plant['soilCheck']) =>
+export const saveSoilAnswer = (id: string, feel: SoilFeel) =>
+  update(
+    id,
+    (p) => answerSoil(p, feel, Date.now()),
+    (_, plant) => plant,
+  );
+/** Put back an earlier check exactly as it was. */
+export const restoreSoilCheck = (id: string, soilCheck: Plant['soilCheck']) =>
   update(
     id,
     (p) => ({ ...p, soilCheck }),
@@ -259,7 +305,7 @@ const updateAll = (ids: string[], change: (p: Plant) => Plant) =>
   });
 export const waterAll = (ids: string[], nowMs = Date.now()) => updateAll(ids, (p) => record(p, nowMs));
 export const checkSoil = (id: string, feel: SoilFeel) =>
-  updateAll([id], (p) => ({ ...p, soilCheck: { feel, at: Date.now() } }));
+  updateAll([id], (p) => answerSoil(p, feel, Date.now()));
 
 /** Put back what a change did, and keep anything recorded since. */
 export function revert(p: Plant, { before, after }: Change): Plant {
