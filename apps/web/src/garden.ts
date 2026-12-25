@@ -143,6 +143,31 @@ export function dueAt(p: Plant, weather: WateringEngineWeather | null, nowMs = D
   return Math.min(check.at, recheck === undefined ? (scheduled ?? Infinity) : Math.max(recheck, scheduled ?? recheck));
 }
 
+/**
+ * The next time status() changes by itself, and what it changes to. Null if it stays as it is.
+ * An outdoor plant on the automatic schedule is worked out with the forecast given here.
+ */
+export function nextChange(p: Plant, weather: WateringEngineWeather | null, nowMs = Date.now()) {
+  const last = p.waterings.at(-1);
+  const scheduled = scheduledAt(p, weather);
+  // Every moment at which status() can change. A check dated in the future starts counting then.
+  const check = p.soilCheck && activeSoilCheck(p, Math.max(nowMs, p.soilCheck.at));
+  const times = [p.soilCheck?.at, check?.until];
+  if (last != null && scheduled === null) times.push(last + restDays(p) * DAY);
+  else if (last != null && scheduled !== null) {
+    const due = new Date(scheduled);
+    const dueDayStarts = +new Date(due.getFullYear(), due.getMonth(), due.getDate());
+    // Half the interval, the start of the due date and the end of the interval.
+    times.push((last + scheduled) / 2, dueDayStarts, scheduled);
+  }
+  const current = status(p, weather, nowMs);
+  for (const at of times.filter((t): t is number => t != null && t > nowMs).sort((a, b) => a - b)) {
+    const state = status(p, weather, at);
+    if (state !== current) return { at, state };
+  }
+  return null;
+}
+
 /** Today's date minus the date the plant was due. Null unless it needs water now. */
 export function daysLate(p: Plant, weather: WateringEngineWeather | null, nowMs = Date.now()) {
   if (status(p, weather, nowMs) !== 'water') return null;
@@ -155,7 +180,12 @@ const RANK = { water: 0, check_soil: 1, skip: 2 };
 /** Needs water first (latest at the top), then Check soil, then the rest. Within each, whichever is due soonest. */
 export function byUrgency(plants: Plant[], weather: WateringEngineWeather | null, nowMs = Date.now()) {
   return plants
-    .map((p) => ({ p, rank: RANK[status(p, weather, nowMs)], due: dueAt(p, weather, nowMs) ?? Infinity }))
+    .map((p) => {
+      const state = status(p, weather, nowMs);
+      // All set shows when a plant next needs a look, so that is the order there.
+      const due = (state === 'skip' && nextChange(p, weather, nowMs)?.at) || dueAt(p, weather, nowMs);
+      return { p, rank: RANK[state], due: due ?? Infinity };
+    })
     .sort(
       (a, b) =>
         a.rank - b.rank ||
