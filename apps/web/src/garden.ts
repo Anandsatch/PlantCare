@@ -265,6 +265,17 @@ export function recordPast(p: Plant, day: string, today = new Date()): Plant {
   };
 }
 
+export function yesterday(today = new Date()) {
+  return localDay(new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1, 12));
+}
+
+/** A new plant with the answer to "When did you last water it?". Call it when saving, so the days are current. */
+export function withLastWatering(p: Plant, answer: string, day: string, now = new Date()): Plant {
+  if (answer === 'today') return record(p, now.getTime());
+  if (answer === 'yesterday') return recordPast(p, yesterday(now), now);
+  return answer === 'other' ? recordPast(p, day, now) : p;
+}
+
 export const readGarden = () =>
   transaction<Plant[]>('readonly', (store, done) => {
     const req = store.getAll();
