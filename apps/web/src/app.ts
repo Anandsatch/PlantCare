@@ -1,3 +1,4 @@
+import { mountBackup } from './backup';
 import {
   activeSoilCheck,
   baseDays,
@@ -55,6 +56,7 @@ const dateLabel = (date: Date) => date.toLocaleDateString('en-US', { month: 'sho
 const back = (path = '/', label = 'My garden') =>
   '<a class="back" href="#' + path + '">← ' + label + '</a>';
 const checkLink = '<a class="check" href="#/check">' + camera + ' Quick plant check <span>›</span></a>';
+const backupLink = '<a class="plain backup" href="#/backup">Back up or restore</a>';
 const escaped = (value: string) =>
   value
     .replaceAll('&', '&amp;')
@@ -203,7 +205,8 @@ function home() {
       '<div class="welcome"><img src="/garden.svg" alt=""><div><h2>Start with one plant</h2>' +
       '<p>Give it a name, record a watering and see when to check the soil.</p>' +
       '<a class="primary" href="#/add">＋ Add a plant</a></div></div>' +
-      checkLink;
+      checkLink +
+      backupLink;
     return;
   }
   app.innerHTML =
@@ -212,6 +215,7 @@ function home() {
     '<section id="checking"><h2>Check the soil</h2><div class="plants"></div></section>' +
     '<section id="settled"><h2>All set</h2><div class="plants"></div></section>' +
     checkLink +
+    backupLink +
     '<div id="undo" role="status"></div><dialog id="sheet" aria-labelledby="sheetTitle"></dialog>';
   const sections = { water: el('watering'), check_soil: el('checking'), skip: el('settled') };
   const toast = el('undo');
@@ -956,6 +960,11 @@ function diagnose(p?: Plant) {
     },
   }).dispose;
 }
+function backup() {
+  document.title = 'Back up or restore · PlantCare';
+  app.innerHTML = back() + '<h1>Back up or restore</h1><div id="backup"></div>';
+  cleanup = mountBackup(el('backup'), installed());
+}
 async function route() {
   const seq = ++loadId;
   if (settings.open) settings.close();
@@ -967,6 +976,7 @@ async function route() {
   app.replaceChildren();
   try {
     if (page === 'add') add();
+    else if (page === 'backup') backup();
     else if (page === 'check' && !id) diagnose();
     else {
       const data = await readGarden();

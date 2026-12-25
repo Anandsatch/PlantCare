@@ -288,6 +288,21 @@ export const savePlant = (plant: Plant) =>
   transaction<void>('readwrite', (store) => {
     store.add(plant);
   });
+/** Save all of these plants, or none. A plant already in the garden is left alone unless `replace` is set. */
+export const restorePlants = (incoming: Plant[], replace: boolean) =>
+  transaction<{ added: number; replaced: number; kept: number }>('readwrite', (store, done) => {
+    const result = { added: 0, replaced: 0, kept: 0 };
+    done(result);
+    for (const plant of incoming) {
+      // Look again here. The garden may have changed since the person saw the preview.
+      const req = store.getKey(plant.id);
+      req.onsuccess = () => {
+        const exists = req.result !== undefined;
+        if (!exists || replace) store.put(plant);
+        result[!exists ? 'added' : replace ? 'replaced' : 'kept']++;
+      };
+    }
+  });
 /** Leave `photo` out to keep the current one. Null removes it. */
 export type Edit = Pick<Plant, 'name' | 'interval'> & Partial<Pick<Plant, 'photo'>>;
 export function applyEdit(p: Plant, { name, interval, photo = p.photo }: Edit): Plant {
