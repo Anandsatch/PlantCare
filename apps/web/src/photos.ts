@@ -11,6 +11,8 @@ type Options = {
   onSpecies?: (slug: string, label: string) => void;
   /** Where to show the identify result. Defaults to the photo area. */
   results?: HTMLElement;
+  /** Keeps a clear health result. Resolves to a problem to show, or to nothing once it is saved. */
+  onSave?: (result: { at: number; heading: string; detail: string; steps?: string[] }) => Promise<string | void>;
   onClose: () => void;
 };
 
@@ -20,6 +22,8 @@ type Finding = {
   species?: { slug: string; label: string };
   tentative?: boolean;
   steps?: string[];
+  /** A health result clear enough to keep. */
+  conclusive?: boolean;
 };
 
 const unreadable = 'Couldn’t open this photo. Try another photo or choose a JPEG.';
@@ -178,6 +182,7 @@ export function interpretPhoto(mode: Mode, wire: unknown): Finding {
     return {
       heading: 'No obvious problems',
       detail: score + ' · Keep an eye on new growth and the undersides of leaves.',
+      conclusive: true,
     };
   }
   const steps = readSteps((data as DiagnoseResponse).fix_steps);
@@ -187,6 +192,7 @@ export function interpretPhoto(mode: Mode, wire: unknown): Finding {
     steps: steps.length
       ? steps
       : ['Check the leaf undersides and soil moisture. Take a closer photo of any changes.'],
+    conclusive: true,
   };
 }
 
@@ -267,7 +273,7 @@ function button(label: string, action: () => void) {
   return node;
 }
 
-/** No garden storage access here. A quick check has no save path. */
+/** No garden storage access here. Only `onSave` can keep a result, and a quick check has none. */
 export function mountPhotos(host: HTMLElement, options: Options) {
   const identify = options.mode === 'identify';
   const diagnose = options.mode === 'diagnose';
@@ -368,7 +374,10 @@ export function mountPhotos(host: HTMLElement, options: Options) {
             ? 'Check the species below before you save.'
             : 'Tap “Identify plant” beside the photo. You can also choose “Identify from photo” under Species.'
         : !photo
-          ? 'Show the affected area in even light. This check won’t change your garden.'
+          ? 'Show the affected area in even light. ' +
+            (options.onSave
+              ? 'Nothing changes in your garden unless you save the result.'
+              : 'This check won’t change your garden.')
           : 'Only the resized photo goes to the AI service when you start a check.';
   }
 
@@ -473,6 +482,7 @@ export function mountPhotos(host: HTMLElement, options: Options) {
         });
         answer.append(use);
       }
+      if (finding.conclusive && options.onSave) offerSave(finding, options.onSave);
       analyzed = true;
       reveal(fromButton);
     } catch (error) {
@@ -493,6 +503,20 @@ export function mountPhotos(host: HTMLElement, options: Options) {
         update();
       }
     }
+  }
+
+  function offerSave({ heading, detail, steps }: Finding, save: NonNullable<Options['onSave']>) {
+    const result = { at: Date.now(), heading, detail, ...(steps && { steps }) };
+    const message = element('p', 'This saves the text, not the photo.');
+    const keep = button('Save this result', async () => {
+      if (keep.disabled) return;
+      keep.disabled = true;
+      const problem = await save(result);
+      message.textContent = problem || 'Saved to this plant’s page, without the photo.';
+      if (problem) keep.disabled = false;
+      else keep.textContent = 'Result saved';
+    });
+    answer.append(keep, message);
   }
 
   return {

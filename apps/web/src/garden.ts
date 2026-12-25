@@ -7,6 +7,8 @@ import {
 import { getIntervalDays } from '../../mobile/src/watering/species';
 
 export type SoilFeel = 'dry' | 'damp' | 'wet';
+/** The text of one health check. `at` is when the result arrived, and tells checks apart. */
+export type HealthCheck = { at: number; heading: string; detail: string; steps?: string[] };
 export type Plant = {
   id: string;
   name: string;
@@ -19,6 +21,7 @@ export type Plant = {
   photo: ArrayBuffer | null;
   /** The latest soil check. A newer watering removes it. */
   soilCheck?: { feel: SoilFeel; at: number; recheck?: number }; // `recheck`: see answerSoil.
+  checks?: HealthCheck[];
 };
 
 const aliases = new Map(
@@ -306,6 +309,14 @@ export function removeWatering(p: Plant, time: number): Plant {
   const { [time]: _, ...dateOnly } = p.dateOnly;
   return { ...p, waterings, dateOnly };
 }
+export function addCheck(p: Plant, check: HealthCheck): Plant {
+  if (p.checks?.some(({ at }) => at === check.at)) return p;
+  return { ...p, checks: [...(p.checks ?? []), check] };
+}
+export function removeCheck(p: Plant, at: number): Plant {
+  if (!p.checks?.some((check) => check.at === at)) return p;
+  return { ...p, checks: p.checks.filter((check) => check.at !== at) };
+}
 // Read and write in one transaction, so a second tab cannot undo a change.
 const update = <T>(id: string, change: (p: Plant) => Plant, result: (before: Plant, after: Plant) => T) =>
   transaction<T>('readwrite', (store, done) => {
@@ -342,6 +353,18 @@ export const saveSoilAnswer = (id: string, feel: SoilFeel) =>
   update(
     id,
     (p) => answerSoil(p, feel, Date.now()),
+    (_, plant) => plant,
+  );
+export const saveCheck = (id: string, check: HealthCheck) =>
+  update(
+    id,
+    (p) => addCheck(p, check),
+    (_, plant) => plant,
+  );
+export const deleteCheck = (id: string, at: number) =>
+  update(
+    id,
+    (p) => removeCheck(p, at),
     (_, plant) => plant,
   );
 /** Put back an earlier check exactly as it was. */

@@ -655,6 +655,20 @@ input[type='radio'] {
   margin: 0.5rem 0;
   color: var(--ink);
 }
+#checks {
+  overflow-wrap: anywhere;
+}
+#checks h2,
+.remove p {
+  outline: none;
+}
+#checks article + details,
+#checks article + article {
+  margin-top: 1.1rem;
+}
+.remove .primary {
+  margin: 0.6rem 1.25rem 0.6rem 0;
+}
 summary {
   cursor: pointer;
   padding: 0.8rem 0;
