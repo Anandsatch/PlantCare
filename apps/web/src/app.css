@@ -443,6 +443,7 @@ button.chip {
 .chip[aria-expanded='true'] .more {
   transform: rotate(90deg);
 }
+#last,
 #verdict,
 .soil h2 {
   outline: none;
@@ -633,6 +634,26 @@ input[type='radio'] {
 }
 #past {
   border-bottom: 1px solid var(--line);
+}
+#history li > span {
+  display: inline-block;
+  margin-right: 1rem;
+}
+#history button {
+  min-width: 44px;
+  justify-content: center;
+}
+#history li div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 1.25rem;
+  padding-bottom: 0.5rem;
+}
+#history li div p {
+  width: 100%;
+  margin: 0.5rem 0;
+  color: var(--ink);
 }
 summary {
   cursor: pointer;
