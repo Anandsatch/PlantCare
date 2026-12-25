@@ -57,6 +57,9 @@
   color: var(--muted);
   font: 400 0.84rem/1.5 var(--sans);
 }
+.pc-finding:focus {
+  outline: none;
+}
 .pc-finding:empty {
   display: none;
 }

@@ -45,6 +45,21 @@ export function photoSize(width: number, height: number) {
   };
 }
 
+/** The Identify plant button: gone once a photo has an answer, busy while a request runs. */
+export function identifyControl(state: {
+  photo: boolean;
+  analyzed: boolean;
+  pending: boolean;
+  preparing: boolean;
+  online: boolean;
+}) {
+  return {
+    hidden: !state.photo || state.analyzed,
+    disabled: state.preparing || state.pending || !state.online,
+    label: state.pending ? 'Identifying…' : 'Identify plant',
+  };
+}
+
 /** Only new pixels enter the preview, storage, and network. No original EXIF or filename. */
 export async function preparePhoto(file: Blob): Promise<Blob> {
   if (!/^image\/(jpeg|jpg|png|webp|heic|heif|avif)$/i.test(file.type) || !file.size) {
@@ -286,14 +301,21 @@ export function mountPhotos(host: HTMLElement, options: Options) {
   const select = button('Choose photo', () => library.click());
   const remove = button('Remove', () => setPhoto(null));
   remove.className = 'pc-photo-link';
-  const run = button('Check plant health', check);
+  // Same path as the species menu option. The menu's `autodetect()` stays as it was.
+  const identifyNow = button('Identify plant', () => {
+    // A tap can leave the name field focused. It still means the typing is done.
+    (document.activeElement as HTMLElement | null)?.blur();
+    void check(true);
+  });
+  identifyNow.className = 'pc-photo-primary';
+  const run = button('Check plant health', () => check());
   run.className = 'pc-photo-primary';
   const cancel = button('Cancel check', () => {
     resetRequest();
     answer.textContent = 'Check canceled.';
     update();
   });
-  pickers.append(capture, select, remove);
+  pickers.append(capture, select, ...(identify ? [identifyNow] : []), remove);
   controls.append(run, cancel);
   root.append(camera, library, image, pickers, note);
   if (options.results) {
@@ -320,6 +342,16 @@ export function mountPhotos(host: HTMLElement, options: Options) {
     capture.textContent = photo ? 'Retake' : 'Take photo';
     select.textContent = photo ? 'Replace' : 'Choose photo';
     remove.hidden = !photo;
+    const control = identifyControl({
+      photo: !!photo,
+      analyzed,
+      pending: !!pending,
+      preparing,
+      online: navigator.onLine,
+    });
+    identifyNow.hidden = control.hidden;
+    identifyNow.disabled = control.disabled;
+    identifyNow.textContent = control.label;
     run.hidden = !diagnose || !photo || !!pending || analyzed;
     run.disabled = preparing || !navigator.onLine;
     cancel.hidden = !pending;
@@ -330,7 +362,11 @@ export function mountPhotos(host: HTMLElement, options: Options) {
         ? 'Offline. Save manually or reconnect to identify.'
         : 'Reconnect to check the photo.'
       : identify
-        ? 'Upload a photo and we can identify the plant for you. Just choose “Identify from photo” under Species.'
+        ? !photo
+          ? 'Upload a photo and we can identify the plant for you. Then tap “Identify plant” beside it.'
+          : analyzed
+            ? 'Check the species below before you save.'
+            : 'Tap “Identify plant” beside the photo. You can also choose “Identify from photo” under Species.'
         : !photo
           ? 'Show the affected area in even light. This check won’t change your garden.'
           : 'Only the resized photo goes to the AI service when you start a check.';
@@ -403,7 +439,15 @@ export function mountPhotos(host: HTMLElement, options: Options) {
     return field;
   }
 
-  async function check() {
+  // A button tap moves focus to the answer, because the button disappears on success.
+  // Someone who started filling in the form meanwhile keeps their place and their keyboard.
+  function reveal(focus: boolean) {
+    if (!focus || document.activeElement?.matches('input, select, textarea')) return;
+    answer.tabIndex = -1;
+    answer.focus();
+  }
+
+  async function check(fromButton = false) {
     if (options.mode === 'choose' || !photo || pending || preparing || !navigator.onLine || analyzed) return;
     const controller = new AbortController();
     pending = controller;
@@ -430,6 +474,7 @@ export function mountPhotos(host: HTMLElement, options: Options) {
         answer.append(use);
       }
       analyzed = true;
+      reveal(fromButton);
     } catch (error) {
       if (!controller.signal.aborted) {
         answer.textContent = error instanceof PhotoError ? error.message : unavailable;
@@ -440,6 +485,7 @@ export function mountPhotos(host: HTMLElement, options: Options) {
             );
           answer.append(signInLink());
         }
+        reveal(fromButton);
       }
     } finally {
       if (pending === controller) {
