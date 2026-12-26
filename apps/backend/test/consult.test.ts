@@ -1,6 +1,13 @@
-import { SELF, fetchMock } from 'cloudflare:test';
+import { fetchMock, env } from 'cloudflare:test';
+import { Hono } from 'hono';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { Env, HonoEnv } from '../src/env';
+import { consultRoute } from '../src/routes/consult';
 import type { ApiResult, ConsultResponse } from '@plantcare/api-types';
+
+// The Worker keeps this route off, so test it on its own.
+const app = new Hono<HonoEnv>().route('/api/consult', consultRoute);
+const SELF = { fetch: async (url: string, init?: RequestInit) => app.fetch(new Request(url, init), env as unknown as Env) };
 
 const URL = 'https://plantcare-api.test/api/consult';
 const OPENROUTER = 'https://openrouter.ai';
@@ -203,31 +210,23 @@ describe('POST /api/consult', () => {
     }
   });
 
-  it('escalates and returns paid recommendation when free response is unparseable', async () => {
+  it('makes no paid call when the free response is unparseable', async () => {
     fetchMock
       .get(OPENROUTER)
       .intercept({ path: OPENROUTER_PATH, method: 'POST' })
       .reply(200, { choices: [{ message: { content: 'I cannot help.' } }] });
-    fetchMock
-      .get(OPENROUTER)
-      .intercept({ path: OPENROUTER_PATH, method: 'POST' })
-      .reply(200, { choices: [{ message: { content: HIGH_CONF_RECOMMENDATION } }] });
 
     const res = await SELF.fetch(URL, jsonRequest(VALID_BODY));
     expect(res.status).toBe(200);
     const body = (await res.json()) as ApiResult<ConsultResponse>;
     if (body.ok && body.kind === 'success' && body.data.kind === 'recommendation') {
-      expect(body.data.source).toBe('paid_escalated');
+      expect(body.data.source).toBe('free_failed');
     } else {
-      expect.fail('expected paid_escalated recommendation');
+      expect.fail('expected a free answer');
     }
   });
 
   it('returns degraded fallback (success-shaped recommendation, confidence 0) on full upstream failure', async () => {
-    fetchMock
-      .get(OPENROUTER)
-      .intercept({ path: OPENROUTER_PATH, method: 'POST' })
-      .reply(500, { error: 'upstream' });
     fetchMock
       .get(OPENROUTER)
       .intercept({ path: OPENROUTER_PATH, method: 'POST' })

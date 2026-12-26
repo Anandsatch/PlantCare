@@ -49,6 +49,10 @@ so use synthetic locations. Run the tests for mocked success and error paths.
   most 8 seconds each. A Google request can't carry a price cap, so use a key from
   a project with billing off. Google may use free-tier photos to improve its
   products. Set `GOOGLE_API_KEY` to `disabled` to skip this step.
+- A model only picks codes. It must say whether the photo shows a plant, then choose a
+  species or condition from the lists in `src/llm/plantOnly.ts`. Names and care steps shown
+  in the app come from that file. A photo without a plant gets a fixed refusal, and any
+  other text from a model is dropped. Uploads with extra fields or files return 400.
 - If Google fails, it makes one OpenRouter call of at most 22 seconds, and up to
   two more if the free models quickly report they are busy. Each call lists up to
   three free image models, and OpenRouter

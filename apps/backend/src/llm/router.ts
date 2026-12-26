@@ -18,9 +18,8 @@
 //   3. on full failure: degraded fallback with source='free_failed' so
 //      callers always get a typed response.
 //
-// V1 scope lock: escalation gate is a no-op (always true). Per-device daily
-// budget tracking is client-side in SQLite. The seam exists so we can wire
-// KV in post-MVP without restructuring the router.
+// Every route refuses escalation with `freeOnly`, so step 2 never runs in
+// production. The seam stays for a paid tier with a server-side budget.
 
 import type {
   IdentifyResponse,
@@ -58,12 +57,15 @@ export type RouterDeps = {
   apiKey: string;
   callFree?: typeof callFree;
   callPaid?: typeof callPaid;
-  // Returns true if a paid call is allowed. V1: always true. Hook for KV later.
+  // Returns true if a paid call is allowed. Every route passes `freeOnly`.
   tryConsumeEscalation?: () => Promise<boolean>;
   // Caller's request abort signal. Threaded into both free + paid HTTP calls
   // so a disconnected client doesn't burn the full free+paid timeout budget.
   signal?: AbortSignal;
 };
+
+/** Free models only. A route that passes this can never make a paid call. */
+export const freeOnly = async () => false;
 
 // E1-003 widened RouterInput to a discriminated union. Vision callers stay as
 // 'vision' + imageDataUrl; text callers (consult, review) compose a single
@@ -321,7 +323,7 @@ function normalizeSeverity(raw: unknown): DiagnoseSeverity {
   // forms ("sévère") fall through to the 'medium' default.
   const head = raw.toLowerCase().match(/^[^a-z]*([a-z]+)/)?.[1];
   if (!head) return 'medium';
-  return SEVERITY_SYNONYMS[head] ?? 'medium';
+  return Object.prototype.hasOwnProperty.call(SEVERITY_SYNONYMS, head) ? SEVERITY_SYNONYMS[head] : 'medium';
 }
 
 export function parseDiagnose(raw: string): ParsedDiagnose | null {

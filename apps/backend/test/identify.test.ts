@@ -1,6 +1,13 @@
-import { SELF, fetchMock } from 'cloudflare:test';
+import { fetchMock, env } from 'cloudflare:test';
+import { Hono } from 'hono';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { Env, HonoEnv } from '../src/env';
+import { identifyRoute } from '../src/routes/identify';
 import type { ApiResult, IdentifyResponse } from '@plantcare/api-types';
+
+// The Worker keeps this route off, so test it on its own.
+const app = new Hono<HonoEnv>().route('/api/identify', identifyRoute);
+const SELF = { fetch: async (url: string, init?: RequestInit) => app.fetch(new Request(url, init), env as unknown as Env) };
 
 const URL = 'https://plantcare-api.test/api/identify';
 const OPENROUTER = 'https://openrouter.ai';
@@ -151,17 +158,12 @@ describe('POST /api/identify', () => {
     }
   });
 
-  it('escalates when OpenRouter returns 200 with empty choices array', async () => {
-    // Free model returns valid HTTP 200 but no usable content → router treats
-    // as 'empty' and escalates. Paid call returns a usable parse.
+  it('makes no paid call when OpenRouter returns 200 with empty choices array', async () => {
+    // One interceptor: a paid call would throw on the closed network.
     fetchMock
       .get(OPENROUTER)
       .intercept({ path: OPENROUTER_PATH, method: 'POST' })
       .reply(200, { choices: [] });
-    fetchMock
-      .get(OPENROUTER)
-      .intercept({ path: OPENROUTER_PATH, method: 'POST' })
-      .reply(200, { choices: [{ message: { content: HIGH_CONF } }] });
 
     const res = await SELF.fetch(URL, {
       method: 'POST',
@@ -171,19 +173,15 @@ describe('POST /api/identify', () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as ApiResult<IdentifyResponse>;
     if (body.ok && body.kind === 'success') {
-      expect(body.data.source).toBe('paid_escalated');
-      expect(body.data.species_slug).toBe('monstera_deliciosa');
+      expect(body.data.source).toBe('free_failed');
+      expect(body.data.species_slug).toBe('unknown');
     } else {
-      expect.fail('expected ok:true,kind:success with paid_escalated source');
+      expect.fail('expected a free answer');
     }
   });
 
-  it('returns degraded fallback when both free and paid OpenRouter calls return 500', async () => {
-    // Two interceptors: free call fails, escalation call also fails.
-    fetchMock
-      .get(OPENROUTER)
-      .intercept({ path: OPENROUTER_PATH, method: 'POST' })
-      .reply(500, { error: 'upstream' });
+  it('returns degraded fallback after one free call returns 500', async () => {
+    // One interceptor: a second call would throw on the closed network.
     fetchMock
       .get(OPENROUTER)
       .intercept({ path: OPENROUTER_PATH, method: 'POST' })
@@ -201,7 +199,7 @@ describe('POST /api/identify', () => {
       expect(body.data.species_slug).toBe('unknown');
       expect(body.data.confidence).toBe(0);
     } else {
-      expect.fail('expected ok:true,kind:success degraded fallback');
+      expect.fail('expected a free answer');
     }
   });
 });

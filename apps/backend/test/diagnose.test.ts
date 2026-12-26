@@ -1,6 +1,14 @@
-import { SELF, fetchMock } from 'cloudflare:test';
+import { fetchMock, env } from 'cloudflare:test';
+import { Hono } from 'hono';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { CONDITIONS } from '../src/llm/plantOnly';
+import type { Env, HonoEnv } from '../src/env';
+import { diagnoseRoute } from '../src/routes/diagnose';
 import type { ApiResult, DiagnoseResponse } from '@plantcare/api-types';
+
+// The Worker keeps this route off, so test it on its own.
+const app = new Hono<HonoEnv>().route('/api/diagnose', diagnoseRoute);
+const SELF = { fetch: async (url: string, init?: RequestInit) => app.fetch(new Request(url, init), env as unknown as Env) };
 
 const URL = 'https://plantcare-api.test/api/diagnose';
 const OPENROUTER = 'https://openrouter.ai';
@@ -146,7 +154,7 @@ describe('POST /api/diagnose', () => {
     if (body.ok && body.kind === 'success') {
       expect(body.data.disease_slug).toBe('spider_mites');
       expect(body.data.severity).toBe('medium');
-      expect(body.data.fix_steps).toEqual(['Isolate the plant.', 'Rinse leaves.']);
+      expect(body.data.fix_steps).toEqual(CONDITIONS.spider_mites.steps);
       expect(body.data.confidence).toBe(85);
       expect(body.data.source).toBe('free');
     } else {
@@ -154,15 +162,11 @@ describe('POST /api/diagnose', () => {
     }
   });
 
-  it('escalates when OpenRouter returns 200 with empty choices array', async () => {
+  it('makes no paid call when OpenRouter returns 200 with empty choices array', async () => {
     fetchMock
       .get(OPENROUTER)
       .intercept({ path: OPENROUTER_PATH, method: 'POST' })
       .reply(200, { choices: [] });
-    fetchMock
-      .get(OPENROUTER)
-      .intercept({ path: OPENROUTER_PATH, method: 'POST' })
-      .reply(200, { choices: [{ message: { content: HIGH_CONF } }] });
 
     const res = await SELF.fetch(URL, {
       method: 'POST',
@@ -172,18 +176,14 @@ describe('POST /api/diagnose', () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as ApiResult<DiagnoseResponse>;
     if (body.ok && body.kind === 'success') {
-      expect(body.data.source).toBe('paid_escalated');
-      expect(body.data.disease_slug).toBe('spider_mites');
+      expect(body.data.source).toBe('free_failed');
+      expect(body.data.disease_slug).toBe('unknown');
     } else {
-      expect.fail('expected ok:true,kind:success with paid_escalated source');
+      expect.fail('expected a free answer');
     }
   });
 
-  it('returns degraded fallback when both free and paid OpenRouter calls return 500', async () => {
-    fetchMock
-      .get(OPENROUTER)
-      .intercept({ path: OPENROUTER_PATH, method: 'POST' })
-      .reply(500, { error: 'upstream' });
+  it('returns degraded fallback after one free call returns 500', async () => {
     fetchMock
       .get(OPENROUTER)
       .intercept({ path: OPENROUTER_PATH, method: 'POST' })
@@ -206,7 +206,7 @@ describe('POST /api/diagnose', () => {
       expect(body.data.fix_steps).toEqual([]);
       expect(body.data.alternatives).toEqual([]);
     } else {
-      expect.fail('expected ok:true,kind:success degraded fallback');
+      expect.fail('expected a free answer');
     }
   });
 });

@@ -11,7 +11,7 @@ See the [web app guide](apps/web/README.md) for local use, the [technical plan](
 - **Mobile:** Expo SDK 55 + Expo Router 5 (React Native 0.85)
 - **Backend:** Hono on Cloudflare Workers (LLM proxy only — no user data stored server-side)
 - **Storage:** SQLite on-device (`expo-sqlite`)
-- **LLM:** OpenRouter (free tier with paid escalation)
+- **LLM:** free vision models only (Gemini, then OpenRouter), limited to plant photos
 - **Weather:** Open-Meteo (called directly from the device — no API key)
 
 ## Monorepo
