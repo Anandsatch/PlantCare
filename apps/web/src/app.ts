@@ -74,6 +74,23 @@ let offlineError = false;
 let started = false;
 /** The kept draft this page belongs to. Leaving the page drops the draft. */
 let held: Pick<Draft, 'id' | 'page'> | null = null;
+const FINISHED = 'plantcare.finished-draft';
+/** Remembers the draft as finished first. If removing it fails, the next launch skips it and tries again. */
+async function discard(id: string) {
+  try {
+    localStorage.setItem(FINISHED, id);
+  } catch {
+    // Removing it below is enough.
+  }
+  await clearDraft(id).catch(() => {});
+}
+function isFinished(id: string) {
+  try {
+    return localStorage.getItem(FINISHED) === id;
+  } catch {
+    return false;
+  }
+}
 /** False if the person left while it was being saved. Nothing is kept then. */
 async function keepDraft(entry: Omit<Draft, 'id'>, stillHere: () => boolean) {
   const draft = { ...entry, id: crypto.randomUUID() };
@@ -82,13 +99,13 @@ async function keepDraft(entry: Omit<Draft, 'id'>, stillHere: () => boolean) {
     held = draft;
     return true;
   }
-  await clearDraft(draft.id);
+  await discard(draft.id);
   return false;
 }
 async function dropDraft() {
   const id = held?.id;
   held = null;
-  if (id) await clearDraft(id).catch(() => {});
+  if (id) await discard(id);
 }
 const jpeg = (photo: ArrayBuffer | null | undefined) => (photo ? new Blob([photo], { type: 'image/jpeg' }) : null);
 
@@ -1046,6 +1063,10 @@ async function route() {
     draft = await readDraft().catch(() => undefined);
     if (seq !== loadId) return;
     started = true;
+    if (draft && isFinished(draft.id)) {
+      void discard(draft.id);
+      draft = undefined;
+    }
     // Signing in always returns to the garden. Go back to where they were.
     if (draft && here() === '/') history.replaceState(null, '', '#' + draft.page);
     if (draft?.page !== here()) draft = undefined;

@@ -232,6 +232,24 @@ async function run() {
     await button('Done').click();
     await noDraft();
 
+    // A draft that couldn't be removed stays away, and the next launch removes it.
+    await fill('Finished');
+    await signIn();
+    await page.getByText('Welcome back.').waitFor();
+    await page.evaluate(() => {
+      const open = indexedDB.open.bind(indexedDB);
+      indexedDB.open = (name, version) => {
+        if (name === 'plantcare-draft') throw new Error('unavailable');
+        return open(name, version);
+      };
+    });
+    await page.locator('a.back').click();
+    await page.getByRole('heading', { name: 'My garden' }).waitFor();
+    await page.goto('about:blank');
+    await page.goto(base.origin + '/');
+    await page.getByRole('heading', { name: 'My garden' }).waitFor();
+    await noDraft();
+
     // If the phone can't keep the draft, say so and stay on the page.
     expired = true;
     await fill('Full phone');
