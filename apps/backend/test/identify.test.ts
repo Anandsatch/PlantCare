@@ -1,6 +1,13 @@
-import { SELF, fetchMock } from 'cloudflare:test';
+import { fetchMock, env } from 'cloudflare:test';
+import { Hono } from 'hono';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import type { Env, HonoEnv } from '../src/env';
+import { identifyRoute } from '../src/routes/identify';
 import type { ApiResult, IdentifyResponse } from '@plantcare/api-types';
+
+// The Worker keeps this route off, so test it on its own.
+const app = new Hono<HonoEnv>().route('/api/identify', identifyRoute);
+const SELF = { fetch: async (url: string, init?: RequestInit) => app.fetch(new Request(url, init), env as unknown as Env) };
 
 const URL = 'https://plantcare-api.test/api/identify';
 const OPENROUTER = 'https://openrouter.ai';

@@ -112,7 +112,7 @@ export const CONDITIONS: Record<string, Condition> = {
       'Slide the plant out of its pot and look at the roots. Rotten ones are soft and brown.',
       'Cut off the soft roots with clean scissors.',
       'Repot in fresh potting mix, in a pot with a drainage hole.',
-      'After that, water only when the top of the soil starts to feel dry.',
+      'After that, water as this kind of plant normally needs, and never leave the pot standing in water.',
     ],
   },
   leaf_spot: {

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import nativeApp from '../src/index';
 import { APPROVED_SPECIES, approveDiagnose, approveIdentify, CONDITIONS } from '../src/llm/plantOnly';
+import { identifyRoute } from '../src/routes/identify';
 import app, { PilotLimits, type PilotEnv } from '../src/pilot';
 
 afterEach(() => vi.restoreAllMocks());
@@ -128,6 +129,11 @@ describe('plant-only answers', () => {
     expect(text).not.toMatch(OFF_TOPIC);
   });
 
+  it.each(['constructor', 'toString', 7, null])('falls back to medium for a severity of %j', async (severity) => {
+    const { json } = await ask('diagnose', { is_plant: true, disease_slug: 'root_rot', confidence: 90, severity });
+    expect(json.data.severity).toBe('medium');
+  });
+
   it('treats an unknown condition as unclear', async () => {
     const { json, text } = await ask('diagnose', {
       is_plant: true,
@@ -187,23 +193,20 @@ describe('plant-only answers', () => {
 });
 
 describe('older phone backend', () => {
-  const env = { OPENROUTER_API_KEY: 'test-only' } as never;
-  it.each(['consult', 'review'])('keeps the %s text route off, whatever the settings', async (route) => {
+  const env = { OPENROUTER_API_KEY: 'test-only', NATIVE_TEXT_AI: 'enabled' } as never;
+  it.each(['identify', 'diagnose', 'consult', 'review'])('keeps the %s route off, whatever the settings', async (route) => {
     const calls = vi.spyOn(globalThis, 'fetch');
-    const res = await nativeApp.fetch(new Request('https://api.test/api/' + route, { method: 'POST', body: '{}' }), {
-      ...(env as object),
-      NATIVE_TEXT_AI: 'enabled',
-    } as never);
+    const res = await nativeApp.fetch(new Request('https://api.test/api/' + route, { method: 'POST', body: '{}' }), env);
     expect(res.status).toBe(503);
     expect(calls).not.toHaveBeenCalled();
   });
 
-  it.each([429, 402, 500])('makes one free call and no paid call after an upstream %i', async (status) => {
+  it.each([429, 402, 500])('has a photo route that makes no paid call after an upstream %i', async (status) => {
     const calls = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response('', { status }));
     const body = new FormData();
     body.append('image', jpeg());
-    const res = await nativeApp.fetch(
-      new Request('https://api.test/api/identify', { method: 'POST', body, headers: { 'X-Device-Id': 'device-1234' } }),
+    const res = await identifyRoute.fetch(
+      new Request('https://api.test/', { method: 'POST', body, headers: { 'X-Device-Id': 'device-1234' } }),
       env,
     );
     expect(await res.json()).toMatchObject({ data: { source: 'free_failed' } });
