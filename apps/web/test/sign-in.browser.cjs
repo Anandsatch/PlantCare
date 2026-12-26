@@ -1,0 +1,183 @@
+// NODE_PATH=<Playwright node_modules> node apps/web/test/sign-in.browser.cjs
+// Start the private pilot Worker locally first. This test never calls a provider.
+const assert = require('node:assert/strict');
+const { chromium, webkit } = require('playwright');
+
+const testId = process.env.PLANTCARE_TEST_ID;
+assert.ok(testId, 'Run the preview and tests with the same PLANTCARE_TEST_ID.');
+const base = new URL(process.env.BASE_URL || 'http://127.0.0.1:8794');
+assert.equal(base.hostname, '127.0.0.1');
+
+async function run() {
+  const browser =
+    process.env.ENGINE === 'webkit'
+      ? await webkit.launch()
+      : await chromium.launch({ channel: 'chrome', headless: true });
+  try {
+    const context = await browser.newContext({
+      httpCredentials: { origin: base.origin, username: 'garden', password: 'local-only-' + testId },
+      viewport: { width: 390, height: 844 },
+      hasTouch: true,
+      serviceWorkers: 'block',
+    });
+    const errors = [];
+    let expired = true;
+    let signIns = 0;
+    await context.route('**/*', async (route) => {
+      const { origin, pathname } = new URL(route.request().url());
+      if (origin !== base.origin) return route.abort();
+      if (pathname === '/signin') signIns++;
+      if (!pathname.startsWith('/api/')) return route.continue();
+      if (expired) return route.fulfill({ status: 401, json: { ok: false } });
+      return route.fulfill({
+        json: {
+          ok: true,
+          kind: 'success',
+          data: {
+            source: 'free', confidence: 91, latency_ms: 3, alternatives: [],
+            species_slug: 'orchid', species_label: 'Orchid', disease_slug: 'healthy', disease_label: 'Healthy',
+          },
+        },
+      });
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(6000);
+    page.on('pageerror', (error) => errors.push(error));
+    const records = (database, table) =>
+      page.evaluate(
+        ([database, table]) =>
+          new Promise((resolve, reject) => {
+            const open = indexedDB.open(database);
+            open.onerror = () => reject(open.error);
+            open.onsuccess = () => {
+              const db = open.result;
+              const request = db.transaction(table).objectStore(table).getAll();
+              request.onsuccess = () => {
+                db.close();
+                resolve(request.result.map((r) => ({ ...r, photo: r.photo?.byteLength ?? 0 })));
+              };
+            };
+          }),
+        [database, table],
+      );
+    const noDraft = async () => {
+      for (let i = 0; i < 30 && (await records('plantcare-draft', 'drafts')).length; i++) await page.waitForTimeout(50);
+      assert.deepEqual(await records('plantcare-draft', 'drafts'), []);
+    };
+    const button = (name) => page.getByRole('button', { name, exact: true });
+    const pickPhoto = async () => {
+      const data = await page.evaluate(() => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 640;
+        canvas.height = 480;
+        canvas.getContext('2d').fillRect(100, 100, 300, 200);
+        return canvas.toDataURL('image/jpeg').split(',')[1];
+      });
+      await page
+        .locator('.pc-photo input:not([capture])')
+        .setInputFiles({ name: 'plant.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(data, 'base64') });
+      await page.locator('.pc-photo img').waitFor();
+    };
+    const signIn = () => page.getByRole('link', { name: 'Sign in', exact: true }).click();
+    const fill = async (name) => {
+      await page.goto(base.origin + '/#/add');
+      await page.locator('#name').fill(name);
+      await page.getByLabel('Outdoors').check();
+      await page.getByLabel('Yesterday').check();
+      await pickPhoto();
+      await button('Identify plant').click();
+      await page.getByText('What you entered will be here when you get back.').waitFor();
+    };
+
+    // Everything comes back after signing in, and the photo still works.
+    await fill('Orla');
+    await signIn();
+    await page.getByText('Welcome back. We kept what you entered.').waitFor();
+    assert.equal(signIns, 1);
+    assert.equal(new URL(page.url()).hash, '#/add');
+    assert.equal(await page.locator('#name').inputValue(), 'Orla');
+    assert.ok(await page.getByLabel('Outdoors').isChecked());
+    assert.ok(await page.getByLabel('Yesterday').isChecked());
+    assert.equal(await page.locator('#species').inputValue(), '');
+    assert.equal(await page.locator('.pc-photo img').evaluate(async (i) => (await i.decode(), i.naturalWidth)), 640);
+    if (process.env.SCREEN_DIR)
+      await page.screenshot({ path: process.env.SCREEN_DIR + '/welcome-back.png', fullPage: true });
+
+    // A species from a photo that isn't in the menu survives a second sign-in.
+    expired = false;
+    await button('Identify plant').click();
+    await page.waitForFunction(() => document.querySelector('#species').value === 'orchid');
+    expired = true;
+    await page.locator('#species').selectOption('@photo');
+    await signIn();
+    await page.getByText('Welcome back.').waitFor();
+    assert.equal(await page.locator('#species').inputValue(), 'orchid');
+    assert.equal(await page.locator('#species').evaluate((s) => s.selectedOptions[0].text), 'Orchid');
+
+    // Saving removes the draft and creates one plant, with its photo.
+    await button('Save plant').click();
+    await page.waitForURL(/#\/plant\//);
+    await noDraft();
+    const [plant, ...rest] = await records('plantcare-web', 'plants');
+    assert.equal(rest.length, 0);
+    assert.equal(plant.name, 'Orla');
+    assert.equal(plant.indoor, false);
+    assert.equal(plant.waterings.length, 1);
+    assert.ok(plant.photo > 0);
+    await page.goto(base.origin + '/');
+    await page.getByRole('heading', { name: 'My garden' }).waitFor();
+
+    // Cancelling removes it too.
+    await fill('Not kept');
+    await signIn();
+    await page.getByText('Welcome back.').waitFor();
+    await page.locator('a.back').click();
+    await page.getByRole('heading', { name: 'My garden' }).waitFor();
+    await noDraft();
+    await page.locator('a[href="#/add"]').first().click();
+    assert.equal(await page.locator('#name').inputValue(), '');
+    assert.equal(await page.locator('#kept').count(), 0);
+
+    // A health check returns to the same plant with its photo.
+    await page.goto(base.origin + '/#/check/' + plant.id);
+    await pickPhoto();
+    await button('Check plant health').click();
+    await page.getByText('Your photo will be here when you get back.').waitFor();
+    await signIn();
+    await page.getByText('Checking Orla').waitFor();
+    expired = false;
+    await button('Check plant health').click();
+    await page.getByText('No obvious problems').waitFor();
+    await button('Done').click();
+    await noDraft();
+
+    // If the phone can't keep the draft, say so and stay on the page.
+    expired = true;
+    await fill('Full phone');
+    const before = signIns;
+    await page.evaluate(() => {
+      const open = indexedDB.open.bind(indexedDB);
+      indexedDB.open = (name, version) => {
+        if (name === 'plantcare-draft') throw new Error('full');
+        return open(name, version);
+      };
+    });
+    await signIn();
+    await page.getByText(/Couldn’t keep what you entered/).waitFor();
+    assert.equal(signIns, before);
+    assert.equal(await page.locator('#name').inputValue(), 'Full phone');
+    await signIn();
+    await page.getByRole('heading', { name: 'My garden' }).waitFor();
+    assert.equal(signIns, before + 1);
+    assert.equal((await records('plantcare-web', 'plants')).length, 1);
+    assert.deepEqual(errors, []);
+    console.log('PASS · draft kept through sign-in, removed after saving or cancelling, health check photo, storage failure');
+  } finally {
+    await browser.close();
+  }
+}
+
+run().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

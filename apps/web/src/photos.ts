@@ -13,6 +13,8 @@ type Options = {
   results?: HTMLElement;
   /** Keeps a clear health result. Resolves to a problem to show, or to nothing once it is saved. */
   onSave?: (result: { at: number; heading: string; detail: string; steps?: string[] }) => Promise<string | void>;
+  /** Keeps what was entered, because signing in reloads the app. */
+  onSignIn?: () => Promise<void>;
   onClose: () => void;
 };
 
@@ -270,10 +272,26 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string) {
 }
 
 /** The cached shell never triggers a browser sign-in. This path always reaches the server. */
-function signInLink() {
+function signInLink(keep: Options['onSignIn'], note: HTMLElement) {
   const link = element('a', 'Sign in');
   link.href = '/signin';
   link.className = 'plain';
+  let leaving = false;
+  link.onclick = async (event) => {
+    if (!keep) return;
+    event.preventDefault();
+    if (leaving) return;
+    leaving = true;
+    try {
+      await keep();
+      location.assign(link.href);
+    } catch {
+      // Leave the choice to them. A second tap goes to the sign-in page as is.
+      keep = undefined;
+      note.textContent = 'Couldn’t keep what you entered on this device. If you sign in now, you’ll need to enter it again.';
+    }
+    leaving = false;
+  };
   return link;
 }
 
@@ -500,11 +518,8 @@ export function mountPhotos(host: HTMLElement, options: Options) {
       if (!controller.signal.aborted) {
         answer.textContent = error instanceof PhotoError ? error.message : unavailable;
         if (error instanceof PhotoError && error.signIn) {
-          if (identify)
-            answer.append(
-              element('p', 'Signing in reloads the app. Save this plant first to keep what you entered.'),
-            );
-          answer.append(signInLink());
+          const kept = element('p', identify ? 'What you entered will be here when you get back.' : 'Your photo will be here when you get back.');
+          answer.append(kept, signInLink(options.onSignIn, kept));
         }
         reveal(fromButton);
       }

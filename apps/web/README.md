@@ -31,6 +31,7 @@ node apps/web/test/last-watered.browser.cjs
 node apps/web/test/remove-watering.browser.cjs
 node apps/web/test/health-history.browser.cjs
 node apps/web/test/backup.browser.cjs
+node apps/web/test/sign-in.browser.cjs
 ENGINE=webkit node apps/web/test/garden.browser.cjs
 ENGINE=webkit node apps/web/test/photos.browser.cjs
 ```

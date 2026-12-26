@@ -1,4 +1,5 @@
 import { mountBackup } from './backup';
+import { clearDraft, dateAnswer, readAnswer, readDraft, saveDraft, type Draft } from './draft';
 import {
   activeSoilCheck,
   baseDays,
@@ -70,6 +71,14 @@ let downloads: string[] = [];
 let renderCare = () => {};
 let loadId = 0;
 let offlineError = false;
+let started = false;
+/** The page a kept draft belongs to. Leaving that page drops the draft. */
+let draftPage = '';
+async function keepDraft(draft: Draft) {
+  await saveDraft(draft);
+  draftPage = draft.page;
+}
+const jpeg = (photo: ArrayBuffer | null | undefined) => (photo ? new Blob([photo], { type: 'image/jpeg' }) : null);
 
 function notice() {
   el('notice').textContent = !navigator.onLine
@@ -417,7 +426,7 @@ const lastWateredQuestion =
     .join('') +
   '</fieldset><label id="otherDay" hidden>Watering date<input type="date" id="lastDay" required disabled></label>';
 /** Show the date field for Another day. Returns a reader for the current answer. */
-function mountLastWatered(form: HTMLFormElement) {
+function mountLastWatered(form: HTMLFormElement, saved?: { answer: string; day: string }) {
   const day = el<HTMLInputElement>('lastDay');
   // Kept current, so a page left open past midnight accepts the new yesterday.
   const limit = () => (day.max = yesterday());
@@ -429,16 +438,23 @@ function mountLastWatered(form: HTMLFormElement) {
     el('saveError').textContent = '';
     limit();
   });
+  const choice = form.querySelector<HTMLInputElement>('input[name=watered][value="' + (saved?.answer || 'none') + '"]');
+  if (saved && choice) {
+    choice.checked = true;
+    day.value = saved.day;
+    choice.dispatchEvent(new Event('input', { bubbles: true }));
+  }
   day.onfocus = limit;
   // A click comes before the browser checks the fields.
   el('save').addEventListener('click', limit);
   return () => ({ answer: String(new FormData(form).get('watered') ?? ''), day: day.value });
 }
-function add() {
+function add(draft?: Draft) {
   document.title = 'Add a plant · PlantCare';
   app.innerHTML =
     back() +
     '<h1>Add a plant</h1>' +
+    (draft ? '<p id="kept" role="status">Welcome back. We kept what you entered.</p>' : '') +
     (installed()
       ? ''
       : '<p id="install">Add PlantCare to your Home Screen before you save plants. A browser tab can erase your garden, and plants don’t move to the installed app.</p>') +
@@ -456,12 +472,22 @@ function add() {
   const outside = el<HTMLInputElement>('outside');
   const form = el<HTMLFormElement>('create');
   const save = el<HTMLButtonElement>('save');
-  let selectedPhoto: Blob | null = null;
+  let selectedPhoto = jpeg(draft?.photo);
   let selection = '';
   let autoFilled = false;
   let saving = false;
   let preparing = false;
   for (const item of catalog) species.add(new Option(item.label, item.slug));
+  const kept = draft?.plant;
+  if (kept) {
+    name.value = kept.name;
+    outside.checked = kept.outdoors;
+    // A match from a photo may not be in the menu yet.
+    if (kept.species && !Array.from(species.options).some((o) => o.value === kept.species))
+      species.add(new Option(kept.label, kept.species));
+    species.value = selection = kept.species;
+    autoFilled = kept.fromPhoto;
+  }
   const record = (): Plant => ({
     id: '',
     name: name.value.trim(),
@@ -486,7 +512,7 @@ function add() {
             (usesWeather(draft) ? weatherNote() : 'Check the soil before watering.');
   };
   el('area').onclick = openWeather;
-  const lastWatered = mountLastWatered(form);
+  const lastWatered = mountLastWatered(form, kept && readAnswer(kept.watered));
   form.oninput = (event) => {
     name.setCustomValidity('');
     if (event.target !== species) renderCare();
@@ -494,7 +520,23 @@ function add() {
   renderCare();
   const photos = mountPhotos(el('photos'), {
     mode: 'identify',
+    initial: selectedPhoto,
     results: el('match'),
+    onSignIn: async () => {
+      const { species: slug, label, indoor } = record();
+      await keepDraft({
+        page: '/add',
+        photo: selectedPhoto && (await selectedPhoto.arrayBuffer()),
+        plant: {
+          name: name.value,
+          species: slug,
+          label,
+          fromPhoto: autoFilled,
+          outdoors: !indoor,
+          watered: dateAnswer(lastWatered()),
+        },
+      });
+    },
     onClose: () => {
       location.hash = '/';
     },
@@ -933,7 +975,7 @@ function showChecks(host: HTMLElement, plant: Plant, onDelete: (saved: Plant) =>
     }
   };
 }
-function diagnose(p?: Plant) {
+function diagnose(p?: Plant, draft?: Draft) {
   const path = p ? '/plant/' + p.id : '/';
   document.title = 'Plant check · PlantCare';
   app.innerHTML =
@@ -941,8 +983,15 @@ function diagnose(p?: Plant) {
     '<h1>Check plant health</h1>' +
     (p ? '<p>Checking ' + escaped(p.name) + '</p>' : '') +
     '<div id="photos"></div>';
+  let chosen = jpeg(draft?.photo);
   cleanup = mountPhotos(el('photos'), {
     mode: 'diagnose',
+    initial: chosen,
+    onPhoto: (blob) => {
+      chosen = blob;
+    },
+    onSignIn: async () =>
+      keepDraft({ page: p ? '/check/' + p.id : '/check', photo: chosen && (await chosen.arrayBuffer()) }),
     onSave:
       p &&
       (async (result) => {
@@ -972,19 +1021,33 @@ async function route() {
   cleanup = renderCare = () => {};
   downloads.forEach((url) => URL.revokeObjectURL(url));
   downloads = [];
-  const [, page, id] = location.hash.split('/');
   app.replaceChildren();
+  const here = () => location.hash.slice(1) || '/';
+  let draft: Draft | undefined;
+  if (!started) {
+    draft = await readDraft().catch(() => undefined);
+    if (seq !== loadId) return;
+    started = true;
+    // Signing in always returns to the garden. Go back to where they were.
+    if (draft && here() === '/') history.replaceState(null, '', '#' + draft.page);
+    if (draft?.page !== here()) draft = undefined;
+    else draftPage = draft.page;
+  } else if (draftPage && draftPage !== here()) {
+    draftPage = '';
+    void clearDraft().catch(() => {});
+  }
+  const [, page, id] = location.hash.split('/');
   try {
-    if (page === 'add') add();
+    if (page === 'add') add(draft);
     else if (page === 'backup') backup();
-    else if (page === 'check' && !id) diagnose();
+    else if (page === 'check' && !id) diagnose(undefined, draft);
     else {
       const data = await readGarden();
       if (seq !== loadId) return;
       plants = data;
       const p = data.find((item) => item.id === id);
       if (p && page === 'plant') detail(p);
-      else if (p && page === 'check') diagnose(p);
+      else if (p && page === 'check') diagnose(p, draft);
       else if (p && page === 'edit') edit(p);
       else home();
     }
