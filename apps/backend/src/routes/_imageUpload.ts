@@ -36,6 +36,12 @@ export async function parseImageUpload(c: Pick<Context<HonoEnv>, 'req' | 'json'>
     return errResponse(c, 400, 'invalid_multipart');
   }
 
+  // One photo and nothing else. Extra text or files never reach a model.
+  const fields = [...form.keys()];
+  if (fields.includes('image') && fields.length > 1) {
+    return errResponse(c, 400, 'unexpected_fields');
+  }
+
   const file = form.get('image');
   // FormData entry is `string | File` at runtime; we duck-type via .arrayBuffer
   // because the Blob constructor isn't a value-side type under the lib config.

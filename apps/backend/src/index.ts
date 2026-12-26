@@ -1,4 +1,4 @@
-import { Hono } from 'hono';
+import { Hono, type MiddlewareHandler } from 'hono';
 import type { HonoEnv } from './env';
 import { identifyRoute } from './routes/identify';
 import { diagnoseRoute } from './routes/diagnose';
@@ -13,6 +13,16 @@ app.get('/', (c) =>
 );
 
 app.get('/health', (c) => c.json({ ok: true, ts: Date.now() }));
+
+// Consult and review return sentences written by a model, which can't be checked against
+// a list. No released client uses them, so they answer 503 before any model call.
+const textRoutesOff: MiddlewareHandler<HonoEnv> = async (c, next) => {
+  if (c.env.NATIVE_TEXT_AI !== 'enabled')
+    return c.json({ ok: false, kind: 'error', message: 'service_unavailable' }, 503);
+  await next();
+};
+app.use('/api/consult', textRoutesOff);
+app.use('/api/review', textRoutesOff);
 
 app.route('/api/identify', identifyRoute);
 app.route('/api/diagnose', diagnoseRoute);

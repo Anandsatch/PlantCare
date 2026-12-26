@@ -29,6 +29,8 @@ type Finding = {
 const unreadable = 'Couldn’t open this photo. Try another photo or choose a JPEG.';
 const unavailable = 'Photo analysis is unavailable. Try again later.';
 const busy = 'The photo service is busy. Try again in a few minutes.';
+const plantsOnly =
+  'PlantCare can only check plants. Retake the photo with the plant in focus';
 const unclear = 'Try a closer photo in even light, with the plant in focus.';
 
 class PhotoError extends Error {
@@ -134,7 +136,10 @@ function readSteps(value: unknown): string[] {
 export function interpretPhoto(mode: Mode, wire: unknown): Finding {
   const response = wire as ApiResult<IdentifyResponse | DiagnoseResponse>;
   if (response?.kind === 'rejected_off_topic') {
-    return { heading: 'I couldn’t find a plant', detail: unclear };
+    return {
+      heading: 'I couldn’t find a plant',
+      detail: plantsOnly + (mode === 'identify' ? ', or choose the species yourself.' : '.'),
+    };
   }
   if (!response?.ok || response.kind !== 'success' || !response.data) throw new PhotoError(unavailable);
   const data = response.data;
@@ -161,6 +166,12 @@ export function interpretPhoto(mode: Mode, wire: unknown): Finding {
     confidence < 30
   ) {
     return { heading: 'I can’t tell from this photo', detail: unclear };
+  }
+  if (mode === 'identify' && slug === 'not_listed') {
+    return {
+      heading: 'This plant isn’t in our list',
+      detail: 'Choose the closest species yourself, or “Other / Not in this list”.',
+    };
   }
   if (!validText(label, 100)) throw new PhotoError(unavailable);
   const score = Math.round(confidence) + '% confidence';

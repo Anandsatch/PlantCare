@@ -13,7 +13,7 @@
 import { Hono } from 'hono';
 import type { ApiResult, ConsultResponse } from '@plantcare/api-types';
 import type { HonoEnv } from '../env';
-import { consultRouter } from '../llm/router';
+import { freeOnly, consultRouter } from '../llm/router';
 import { parseConsultRequest, type ValidatedConsultRequest } from './_consultRequest';
 
 export const consultRoute = new Hono<HonoEnv>().post('/', async (c) => {
@@ -35,7 +35,7 @@ export const consultRoute = new Hono<HonoEnv>().post('/', async (c) => {
 
   const data = await consultRouter(
     { kind: 'text', userMessage },
-    { apiKey, signal: c.req.raw.signal },
+    { apiKey, signal: c.req.raw.signal, tryConsumeEscalation: freeOnly },
   );
 
   // Off-topic rejection at the wire boundary. ApiResult.rejected_off_topic

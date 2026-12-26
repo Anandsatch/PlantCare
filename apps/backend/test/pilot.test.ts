@@ -118,7 +118,7 @@ describe('Private web pilot', () => {
     [87, 87],
   ])('reads a model confidence of %s as %s percent', async (given, expected) => {
     const { request } = fixtures();
-    const content = JSON.stringify({ species_slug: 'pothos', confidence: given });
+    const content = JSON.stringify({ is_plant: true, species_slug: 'pothos', confidence: given });
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ choices: [{ message: { content } }] }));
     const res = await request('/api/identify', imageHeaders);
     expect(await res.json()).toMatchObject({ data: { confidence: expected } });
@@ -140,8 +140,8 @@ describe('Private web pilot', () => {
       'diagnose',
       {
         disease_slug: 'unknown',
-        disease_label: 'Unclear',
-        confidence: 16,
+        disease_label: 'Unknown',
+        confidence: 0,
         severity: 'low',
         fix_steps: [],
       },
@@ -151,7 +151,7 @@ describe('Private web pilot', () => {
     const upstream = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
       Response.json({
         model: 'fixture/vision:free',
-        choices: [{ message: { content: JSON.stringify(result) } }],
+        choices: [{ message: { content: JSON.stringify({ is_plant: true, ...result }) } }],
       }),
     );
     const res = await request('/api/' + action, imageHeaders);
@@ -184,6 +184,7 @@ describe('Private web pilot', () => {
           {
             message: {
               content: JSON.stringify({
+                is_plant: true,
                 disease_slug: 'healthy',
                 confidence: 92,
                 severity: 'low',
@@ -257,7 +258,7 @@ describe('Private web pilot', () => {
   it('tries again when a free model is briefly busy, and offers the app’s own species names', async () => {
     skipWaits();
     const { request } = fixtures();
-    const content = JSON.stringify({ species_slug: 'zz_plant', species_label: 'ZZ Plant', confidence: 96 });
+    const content = JSON.stringify({ is_plant: true, species_slug: 'zz_plant', species_label: 'ZZ Plant', confidence: 96 });
     const calls = vi
       .spyOn(globalThis, 'fetch')
       .mockResolvedValueOnce(new Response('', { status: 503 }))
@@ -273,7 +274,7 @@ describe('Private web pilot', () => {
   const answer = (model: string) =>
     Response.json({
       model,
-      choices: [{ message: { content: JSON.stringify({ species_slug: 'zz_plant', confidence: 96 }) } }],
+      choices: [{ message: { content: JSON.stringify({ is_plant: true, species_slug: 'zz_plant', confidence: 96 }) } }],
     });
   const sent = (call: unknown[]) => {
     const init = call[1] as RequestInit;

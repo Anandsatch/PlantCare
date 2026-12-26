@@ -60,6 +60,21 @@ describe('Photo results', () => {
     expect(interpretPhoto('diagnose', { ok: false, kind: 'rejected_off_topic' }).steps).toBeUndefined();
   });
 
+  test('sends people back to plants with fixed words, and never offers the result', () => {
+    const refused = { ok: false, kind: 'rejected_off_topic', message: 'The capital of France is Paris' };
+    for (const mode of ['identify', 'diagnose'] as const) {
+      const finding = interpretPhoto(mode, refused);
+      expect(finding.detail).toContain('PlantCare can only check plants');
+      expect(JSON.stringify(finding)).not.toContain('Paris');
+      expect(finding.species).toBeUndefined();
+      expect(finding.conclusive).toBeUndefined();
+    }
+    expect(interpretPhoto('identify', refused).detail).toContain('choose the species yourself');
+    const other = interpretPhoto('identify', success({ species_slug: 'not_listed', species_label: 'x' }));
+    expect(other.heading).toContain('isn’t in our list');
+    expect(other.species).toBeUndefined();
+  });
+
   test('accepts slugs that are not strict snake_case', () => {
     for (const slug of ['monstera-deliciosa', 'Monstera_deliciosa', ' Monstera deliciosa '])
       expect(interpretPhoto('identify', success({ ...species, species_slug: slug })).species?.slug).toBe(

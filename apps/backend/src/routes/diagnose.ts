@@ -10,7 +10,8 @@
 import { Hono } from 'hono';
 import type { ApiResult, DiagnoseResponse } from '@plantcare/api-types';
 import type { HonoEnv } from '../env';
-import { diagnoseRouter } from '../llm/router';
+import { approveDiagnose } from '../llm/plantOnly';
+import { freeOnly, diagnoseRouter } from '../llm/router';
 import { parseImageUpload } from './_imageUpload';
 
 export const diagnoseRoute = new Hono<HonoEnv>().post('/', async (c) => {
@@ -30,7 +31,7 @@ export const diagnoseRoute = new Hono<HonoEnv>().post('/', async (c) => {
 
   const data = await diagnoseRouter(
     { kind: 'vision', imageDataUrl: parsed.upload.imageDataUrl },
-    { apiKey, signal: c.req.raw.signal },
+    { apiKey, signal: c.req.raw.signal, tryConsumeEscalation: freeOnly },
   );
-  return c.json<ApiResult<DiagnoseResponse>>({ ok: true, kind: 'success', data });
+  return c.json<ApiResult<DiagnoseResponse>>({ ok: true, kind: 'success', data: approveDiagnose(data) });
 });

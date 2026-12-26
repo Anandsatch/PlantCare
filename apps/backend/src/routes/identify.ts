@@ -6,7 +6,8 @@
 import { Hono } from 'hono';
 import type { ApiResult, IdentifyResponse } from '@plantcare/api-types';
 import type { HonoEnv } from '../env';
-import { identifyRouter } from '../llm/router';
+import { approveIdentify } from '../llm/plantOnly';
+import { freeOnly, identifyRouter } from '../llm/router';
 import { parseImageUpload } from './_imageUpload';
 
 export const identifyRoute = new Hono<HonoEnv>().post('/', async (c) => {
@@ -26,7 +27,7 @@ export const identifyRoute = new Hono<HonoEnv>().post('/', async (c) => {
 
   const data = await identifyRouter(
     { kind: 'vision', imageDataUrl: parsed.upload.imageDataUrl },
-    { apiKey, signal: c.req.raw.signal },
+    { apiKey, signal: c.req.raw.signal, tryConsumeEscalation: freeOnly },
   );
-  return c.json<ApiResult<IdentifyResponse>>({ ok: true, kind: 'success', data });
+  return c.json<ApiResult<IdentifyResponse>>({ ok: true, kind: 'success', data: approveIdentify(data) });
 });

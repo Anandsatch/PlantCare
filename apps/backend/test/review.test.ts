@@ -255,27 +255,23 @@ describe('POST /api/review', () => {
     }
   });
 
-  it('escalates and returns paid review when free response is unparseable', async () => {
+  it('makes no paid call when the free response is unparseable', async () => {
     fetchMock
       .get(OPENROUTER)
       .intercept({ path: OPENROUTER_PATH, method: 'POST' })
       .reply(200, { choices: [{ message: { content: 'I cannot help.' } }] });
-    fetchMock
-      .get(OPENROUTER)
-      .intercept({ path: OPENROUTER_PATH, method: 'POST' })
-      .reply(200, { choices: [{ message: { content: HIGH_CONF_REVIEW } }] });
 
     const res = await SELF.fetch(URL, jsonRequest(VALID_BODY));
     expect(res.status).toBe(200);
     const body = (await res.json()) as ApiResult<ReviewResponse>;
     if (body.ok && body.kind === 'success') {
-      expect(body.data.source).toBe('paid_escalated');
+      expect(body.data.source).toBe('free_failed');
     } else {
-      expect.fail('expected paid_escalated review');
+      expect.fail('expected a free answer');
     }
   });
 
-  it('escalates when free response is low-confidence', async () => {
+  it('keeps a low-confidence free response instead of paying', async () => {
     const lowConf = JSON.stringify({
       headline: 'A week',
       narrative: 'Some plants got water.',
@@ -286,27 +282,19 @@ describe('POST /api/review', () => {
       .get(OPENROUTER)
       .intercept({ path: OPENROUTER_PATH, method: 'POST' })
       .reply(200, { choices: [{ message: { content: lowConf } }] });
-    fetchMock
-      .get(OPENROUTER)
-      .intercept({ path: OPENROUTER_PATH, method: 'POST' })
-      .reply(200, { choices: [{ message: { content: HIGH_CONF_REVIEW } }] });
 
     const res = await SELF.fetch(URL, jsonRequest(VALID_BODY));
     expect(res.status).toBe(200);
     const body = (await res.json()) as ApiResult<ReviewResponse>;
     if (body.ok && body.kind === 'success') {
-      expect(body.data.source).toBe('paid_escalated');
-      expect(body.data.confidence).toBe(88);
+      expect(body.data.source).toBe('free');
+      expect(body.data.confidence).toBe(30);
     } else {
-      expect.fail('expected paid_escalated review');
+      expect.fail('expected a free answer');
     }
   });
 
   it('returns degraded fallback (confidence 0) on full upstream failure', async () => {
-    fetchMock
-      .get(OPENROUTER)
-      .intercept({ path: OPENROUTER_PATH, method: 'POST' })
-      .reply(500, { error: 'upstream' });
     fetchMock
       .get(OPENROUTER)
       .intercept({ path: OPENROUTER_PATH, method: 'POST' })
@@ -347,7 +335,7 @@ describe('POST /api/review', () => {
     }
   });
 
-  it('escalates when free response omits per_plant array (contract violation)', async () => {
+  it('makes no paid call when the free response omits per_plant array (contract violation)', async () => {
     const noPerPlant = JSON.stringify({
       headline: 'A week',
       narrative: 'Some plants got water.',
@@ -357,19 +345,15 @@ describe('POST /api/review', () => {
       .get(OPENROUTER)
       .intercept({ path: OPENROUTER_PATH, method: 'POST' })
       .reply(200, { choices: [{ message: { content: noPerPlant } }] });
-    fetchMock
-      .get(OPENROUTER)
-      .intercept({ path: OPENROUTER_PATH, method: 'POST' })
-      .reply(200, { choices: [{ message: { content: HIGH_CONF_REVIEW } }] });
 
     const res = await SELF.fetch(URL, jsonRequest(VALID_BODY));
     expect(res.status).toBe(200);
     const body = (await res.json()) as ApiResult<ReviewResponse>;
     if (body.ok && body.kind === 'success') {
-      expect(body.data.source).toBe('paid_escalated');
-      expect(body.data.per_plant).toHaveLength(2);
+      expect(body.data.source).toBe('free_failed');
+      expect(body.data.per_plant).toHaveLength(0);
     } else {
-      expect.fail('expected paid_escalated after missing per_plant');
+      expect.fail('expected a free answer');
     }
   });
 

@@ -203,31 +203,23 @@ describe('POST /api/consult', () => {
     }
   });
 
-  it('escalates and returns paid recommendation when free response is unparseable', async () => {
+  it('makes no paid call when the free response is unparseable', async () => {
     fetchMock
       .get(OPENROUTER)
       .intercept({ path: OPENROUTER_PATH, method: 'POST' })
       .reply(200, { choices: [{ message: { content: 'I cannot help.' } }] });
-    fetchMock
-      .get(OPENROUTER)
-      .intercept({ path: OPENROUTER_PATH, method: 'POST' })
-      .reply(200, { choices: [{ message: { content: HIGH_CONF_RECOMMENDATION } }] });
 
     const res = await SELF.fetch(URL, jsonRequest(VALID_BODY));
     expect(res.status).toBe(200);
     const body = (await res.json()) as ApiResult<ConsultResponse>;
     if (body.ok && body.kind === 'success' && body.data.kind === 'recommendation') {
-      expect(body.data.source).toBe('paid_escalated');
+      expect(body.data.source).toBe('free_failed');
     } else {
-      expect.fail('expected paid_escalated recommendation');
+      expect.fail('expected a free answer');
     }
   });
 
   it('returns degraded fallback (success-shaped recommendation, confidence 0) on full upstream failure', async () => {
-    fetchMock
-      .get(OPENROUTER)
-      .intercept({ path: OPENROUTER_PATH, method: 'POST' })
-      .reply(500, { error: 'upstream' });
     fetchMock
       .get(OPENROUTER)
       .intercept({ path: OPENROUTER_PATH, method: 'POST' })

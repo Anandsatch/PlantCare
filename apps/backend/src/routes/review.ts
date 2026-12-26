@@ -15,7 +15,7 @@
 import { Hono } from 'hono';
 import type { ApiResult, ReviewResponse } from '@plantcare/api-types';
 import type { HonoEnv } from '../env';
-import { reviewRouter } from '../llm/router';
+import { freeOnly, reviewRouter } from '../llm/router';
 import { parseReviewRequest, type ValidatedReviewRequest } from './_reviewRequest';
 
 export const reviewRoute = new Hono<HonoEnv>().post('/', async (c) => {
@@ -37,7 +37,7 @@ export const reviewRoute = new Hono<HonoEnv>().post('/', async (c) => {
 
   const data = await reviewRouter(
     { kind: 'text', userMessage },
-    { apiKey, signal: c.req.raw.signal },
+    { apiKey, signal: c.req.raw.signal, tryConsumeEscalation: freeOnly },
   );
 
   return c.json<ApiResult<ReviewResponse>>({ ok: true, kind: 'success', data });
