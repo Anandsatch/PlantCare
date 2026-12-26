@@ -2,6 +2,7 @@ import { localDay, yesterday } from './garden';
 
 /** What someone was entering when they had to sign in again. Kept apart from the garden and its backups. */
 export type Draft = {
+  id: string;
   /** The page to return to, such as "/add". */
   page: string;
   photo: ArrayBuffer | null;
@@ -31,24 +32,57 @@ export function readAnswer({ answer, day }: LastWatered, now = new Date()): Last
 }
 
 const KEY = 'current';
-async function store<T>(mode: IDBTransactionMode, task: (drafts: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('plantcare-draft', 1);
-    request.onupgradeneeded = () => request.result.createObjectStore('drafts');
-    request.onerror = () => reject(request.error);
-    request.onsuccess = () => resolve(request.result);
-  });
-  try {
-    return await new Promise<T>((resolve, reject) => {
-      const tx = db.transaction('drafts', mode);
+const WAIT_MS = 3000;
+/** Gives up after a few seconds, so a stuck database can't hold up the app. Work that gave up never lands later. */
+export async function store<T>(
+  mode: IDBTransactionMode,
+  task: (drafts: IDBObjectStore) => IDBRequest<T>,
+  waitMs = WAIT_MS,
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let tx: IDBTransaction | undefined;
+    let late = false;
+    const timer = setTimeout(() => {
+      late = true;
+      reject(new Error('Draft storage took too long'));
+      try {
+        tx?.abort();
+      } catch {
+        // It had already finished.
+      }
+    }, waitMs);
+    const fail = (error: unknown) => {
+      clearTimeout(timer);
+      reject(error);
+    };
+    const open = indexedDB.open('plantcare-draft', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('drafts');
+    open.onerror = () => fail(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      if (late) return db.close();
+      tx = db.transaction('drafts', mode);
       const request = task(tx.objectStore('drafts'));
-      tx.oncomplete = () => resolve(request.result);
-      tx.onabort = () => reject(tx.error || new Error('Draft not saved'));
-    });
-  } finally {
-    db.close();
-  }
+      tx.oncomplete = () => {
+        clearTimeout(timer);
+        db.close();
+        resolve(request.result);
+      };
+      tx.onabort = () => {
+        db.close();
+        fail(tx!.error || new Error('Draft not saved'));
+      };
+    };
+  });
 }
 export const saveDraft = (draft: Draft) => store('readwrite', (drafts) => drafts.put(draft, KEY));
 export const readDraft = () => store<Draft | undefined>('readonly', (drafts) => drafts.get(KEY));
-export const clearDraft = () => store('readwrite', (drafts) => drafts.delete(KEY));
+/** Removes this draft only. Another tab may have kept a newer one. */
+export const clearDraft = (id: string) =>
+  store('readwrite', (drafts) => {
+    const request = drafts.get(KEY);
+    request.onsuccess = () => {
+      if (request.result?.id === id) drafts.delete(KEY);
+    };
+    return request;
+  });

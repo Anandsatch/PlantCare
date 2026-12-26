@@ -148,6 +148,87 @@ async function run() {
     expired = false;
     await button('Check plant health').click();
     await page.getByText('No obvious problems').waitFor();
+    // Saving the result is enough. The photo must not wait for Done.
+    await button('Save this result').click();
+    await button('Result saved').waitFor();
+    await noDraft();
+    await button('Done').click();
+    await noDraft();
+
+    // Leaving while the draft is being saved cancels the sign-in and keeps nothing.
+    const slowDraft = (ms) =>
+      page.evaluate((ms) => {
+        const open = indexedDB.open.bind(indexedDB);
+        indexedDB.open = (name, version) => {
+          if (name !== 'plantcare-draft') return open(name, version);
+          const slow = {};
+          setTimeout(() => {
+            const real = open(name, version);
+            for (const type of ['onupgradeneeded', 'onsuccess', 'onerror'])
+              real[type] = () => {
+                slow.result = real.result;
+                slow[type]?.();
+              };
+          }, ms);
+          return slow;
+        };
+      }, ms);
+    expired = true;
+    await fill('Left early');
+    let count = signIns;
+    await slowDraft(500);
+    await signIn();
+    await page.locator('a.back').click();
+    await page.getByRole('heading', { name: 'My garden' }).waitFor();
+    await page.waitForTimeout(1500);
+    assert.equal(signIns, count);
+    await page.reload();
+    await noDraft();
+
+    // Storage that never answers gives the same warning, and nothing is saved later.
+    await fill('Stuck');
+    count = signIns;
+    await slowDraft(3600);
+    await signIn();
+    await page.getByText(/Couldn’t keep what you entered/).waitFor();
+    await page.waitForTimeout(900);
+    assert.equal(signIns, count);
+    await page.reload();
+    await noDraft();
+
+    // Storage that never answers at launch doesn't hold up the garden.
+    const stuck = await context.newPage();
+    await stuck.addInitScript(() => {
+      const open = indexedDB.open.bind(indexedDB);
+      indexedDB.open = (name, version) => (name === 'plantcare-draft' ? {} : open(name, version));
+    });
+    await stuck.goto(base.origin + '/');
+    await stuck.getByRole('heading', { name: 'My garden' }).waitFor({ timeout: 6000 });
+    await stuck.close();
+
+    // A tab that drops its own draft leaves a newer one alone.
+    await fill('First');
+    await signIn();
+    await page.getByText('Welcome back.').waitFor();
+    await page.evaluate(
+      () =>
+        new Promise((resolve) => {
+          const open = indexedDB.open('plantcare-draft');
+          open.onsuccess = () => {
+            const tx = open.result.transaction('drafts', 'readwrite');
+            tx.objectStore('drafts').put({ id: 'newer', page: '/check/gone', photo: null }, 'current');
+            tx.oncomplete = () => (open.result.close(), resolve());
+          };
+        }),
+    );
+    await page.locator('a.back').click();
+    await page.waitForTimeout(300);
+    assert.equal((await records('plantcare-draft', 'drafts'))[0].id, 'newer');
+    // That one is for a plant that no longer exists. Its photo can still be checked.
+    await page.goto('about:blank');
+    await page.goto(base.origin + '/');
+    await page.waitForURL(/#\/check$/);
+    await page.getByRole('heading', { name: 'Check plant health' }).waitFor();
     await button('Done').click();
     await noDraft();
 
@@ -171,7 +252,7 @@ async function run() {
     assert.equal(signIns, before + 1);
     assert.equal((await records('plantcare-web', 'plants')).length, 1);
     assert.deepEqual(errors, []);
-    console.log('PASS · draft kept through sign-in, removed after saving or cancelling, health check photo, storage failure');
+    console.log('PASS · draft kept through sign-in, removed after saving or cancelling, leaving early, health check photo, removed plant, slow and failed storage');
   } finally {
     await browser.close();
   }

@@ -13,8 +13,8 @@ type Options = {
   results?: HTMLElement;
   /** Keeps a clear health result. Resolves to a problem to show, or to nothing once it is saved. */
   onSave?: (result: { at: number; heading: string; detail: string; steps?: string[] }) => Promise<string | void>;
-  /** Keeps what was entered, because signing in reloads the app. */
-  onSignIn?: () => Promise<void>;
+  /** Keeps what was entered, because signing in reloads the app. False if the person left meanwhile. */
+  onSignIn?: (stillHere: () => boolean) => Promise<boolean>;
   onClose: () => void;
 };
 
@@ -283,8 +283,7 @@ function signInLink(keep: Options['onSignIn'], note: HTMLElement) {
     if (leaving) return;
     leaving = true;
     try {
-      await keep();
-      location.assign(link.href);
+      if (await keep(() => link.isConnected)) location.assign(link.href);
     } catch {
       // Leave the choice to them. A second tap goes to the sign-in page as is.
       keep = undefined;

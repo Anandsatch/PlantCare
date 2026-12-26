@@ -72,11 +72,23 @@ let renderCare = () => {};
 let loadId = 0;
 let offlineError = false;
 let started = false;
-/** The page a kept draft belongs to. Leaving that page drops the draft. */
-let draftPage = '';
-async function keepDraft(draft: Draft) {
+/** The kept draft this page belongs to. Leaving the page drops the draft. */
+let held: Pick<Draft, 'id' | 'page'> | null = null;
+/** False if the person left while it was being saved. Nothing is kept then. */
+async function keepDraft(entry: Omit<Draft, 'id'>, stillHere: () => boolean) {
+  const draft = { ...entry, id: crypto.randomUUID() };
   await saveDraft(draft);
-  draftPage = draft.page;
+  if (stillHere()) {
+    held = draft;
+    return true;
+  }
+  await clearDraft(draft.id);
+  return false;
+}
+async function dropDraft() {
+  const id = held?.id;
+  held = null;
+  if (id) await clearDraft(id).catch(() => {});
 }
 const jpeg = (photo: ArrayBuffer | null | undefined) => (photo ? new Blob([photo], { type: 'image/jpeg' }) : null);
 
@@ -522,9 +534,9 @@ function add(draft?: Draft) {
     mode: 'identify',
     initial: selectedPhoto,
     results: el('match'),
-    onSignIn: async () => {
+    onSignIn: async (stillHere) => {
       const { species: slug, label, indoor } = record();
-      await keepDraft({
+      const entry = {
         page: '/add',
         photo: selectedPhoto && (await selectedPhoto.arrayBuffer()),
         plant: {
@@ -535,7 +547,8 @@ function add(draft?: Draft) {
           outdoors: !indoor,
           watered: dateAnswer(lastWatered()),
         },
-      });
+      };
+      return keepDraft(entry, stillHere);
     },
     onClose: () => {
       location.hash = '/';
@@ -597,6 +610,7 @@ function add(draft?: Draft) {
       // WebKit can reject Blob values in private IndexedDB. Store only the sanitized bytes.
       p.photo = selectedPhoto ? await selectedPhoto.arrayBuffer() : null;
       await savePlant(withLastWatering(p, answer, day));
+      void dropDraft();
       // Best effort. The browser may decline, and the plant is already saved.
       void navigator.storage?.persist?.().catch(() => false);
       if (form.isConnected) location.replace('#/plant/' + p.id);
@@ -990,13 +1004,17 @@ function diagnose(p?: Plant, draft?: Draft) {
     onPhoto: (blob) => {
       chosen = blob;
     },
-    onSignIn: async () =>
-      keepDraft({ page: p ? '/check/' + p.id : '/check', photo: chosen && (await chosen.arrayBuffer()) }),
+    onSignIn: async (stillHere) =>
+      keepDraft(
+        { page: p ? '/check/' + p.id : '/check', photo: chosen && (await chosen.arrayBuffer()) },
+        stillHere,
+      ),
     onSave:
       p &&
       (async (result) => {
         try {
           await saveCheck(p.id, result);
+          void dropDraft();
         } catch {
           const garden = await readGarden().catch(() => null);
           return garden && !garden.some(({ id }) => id === p.id)
@@ -1031,11 +1049,8 @@ async function route() {
     // Signing in always returns to the garden. Go back to where they were.
     if (draft && here() === '/') history.replaceState(null, '', '#' + draft.page);
     if (draft?.page !== here()) draft = undefined;
-    else draftPage = draft.page;
-  } else if (draftPage && draftPage !== here()) {
-    draftPage = '';
-    void clearDraft().catch(() => {});
-  }
+    else held = draft;
+  } else if (held && held.page !== here()) void dropDraft();
   const [, page, id] = location.hash.split('/');
   try {
     if (page === 'add') add(draft);
@@ -1049,6 +1064,12 @@ async function route() {
       if (p && page === 'plant') detail(p);
       else if (p && page === 'check') diagnose(p, draft);
       else if (p && page === 'edit') edit(p);
+      else if (page === 'check' && draft) {
+        // The plant was removed meanwhile. The photo can still be checked on its own.
+        history.replaceState(null, '', '#/check');
+        held = { id: draft.id, page: '/check' };
+        diagnose(undefined, draft);
+      }
       else home();
     }
   } catch {
