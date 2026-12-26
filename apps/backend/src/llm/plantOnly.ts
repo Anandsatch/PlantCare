@@ -53,6 +53,7 @@ export const APPROVED_SPECIES: Species[] = [
   ...MORE_SPECIES,
 ];
 
+// Only names that mean one plant here. A bare genus such as "monstera" could be two of them.
 const SPECIES_ALIASES: Record<string, string> = {
   aglaonema: 'chinese_evergreen',
   arrowhead_plant: 'syngonium',
@@ -70,7 +71,6 @@ const SPECIES_ALIASES: Record<string, string> = {
   haworthia: 'succulent_other',
   hedera_helix: 'english_ivy',
   maranta_leuconeura: 'prayer_plant',
-  monstera: 'monstera_deliciosa',
   nephrolepis_exaltata: 'boston_fern',
   pachira_aquatica: 'money_tree',
   phalaenopsis: 'orchid',
@@ -93,7 +93,7 @@ export const CONDITIONS: Record<string, Condition> = {
   overwatering: {
     label: 'Overwatering',
     steps: [
-      'Feel the soil an inch down. Wait to water until it is dry.',
+      'Feel the soil an inch down. Do not water while it is wet.',
       'Check that the pot has a drainage hole, and empty the saucer.',
       'If the soil stays wet or smells bad, slide the plant out and look for soft, brown roots.',
     ],
@@ -111,8 +111,8 @@ export const CONDITIONS: Record<string, Condition> = {
     steps: [
       'Slide the plant out of its pot and look at the roots. Rotten ones are soft and brown.',
       'Cut off the soft roots with clean scissors.',
-      'Repot in fresh, dry potting mix, in a pot with a drainage hole.',
-      'Wait until the top inch of soil is dry before you water again.',
+      'Repot in fresh potting mix, in a pot with a drainage hole.',
+      'After that, water only when the top of the soil starts to feel dry.',
     ],
   },
   leaf_spot: {
@@ -206,7 +206,7 @@ export const CONDITIONS: Record<string, Condition> = {
   fungus_gnats: {
     label: 'Fungus gnats',
     steps: [
-      'Let the top inch of soil dry out between waterings.',
+      'Let the top of the soil dry a little more between waterings. Ferns and other plants that like moist soil should not dry out.',
       'Set a yellow sticky trap near the soil.',
       'Empty any water left in the saucer.',
     ],
@@ -269,11 +269,11 @@ export const CONDITIONS: Record<string, Condition> = {
   },
 };
 
+// A symptom with several causes, such as chlorosis, stays out. Treating the wrong cause does harm.
 const CONDITION_ALIASES: Record<string, string> = {
   aphid: 'aphids',
   bacterial_leaf_spot: 'leaf_spot',
   botrytis: 'gray_mold',
-  chlorosis: 'nutrient_deficiency',
   cold_stress: 'cold_damage',
   drought_stress: 'underwatering',
   fungal_leaf_spot: 'leaf_spot',
@@ -328,13 +328,17 @@ const UNSURE = /^(unknown|species_unknown|unidentified|no_plant|not_a_plant|non_
 
 /** Keeps the species code only if it is on our list, and always uses our own name for it. */
 export function approveIdentify<T extends Omit<IdentifyResponse, 'source' | 'latency_ms'>>(data: T): T {
-  const found = findSpecies(data.species_slug) ?? findSpecies(data.species_label);
   const alternatives = data.alternatives.flatMap(({ species_slug, confidence }) => {
     const other = findSpecies(species_slug);
     return other ? [{ species_slug: other.slug, species_label: other.label, confidence }] : [];
   });
   if (UNSURE.test(slugOf(data.species_slug)))
     return { ...data, species_slug: 'unknown', species_label: 'Unknown', alternatives };
+  // The label only helps when the code is unusable. It never overrides "not listed".
+  const found =
+    slugOf(data.species_slug) === 'not_listed'
+      ? undefined
+      : (findSpecies(data.species_slug) ?? findSpecies(data.species_label));
   if (!found) return { ...data, species_slug: 'not_listed', species_label: 'Not in our list', alternatives };
   return { ...data, species_slug: found.slug, species_label: found.label, alternatives };
 }

@@ -22,8 +22,6 @@ export default defineWorkersConfig({
           // over the wire.
           bindings: {
             OPENROUTER_API_KEY: 'test-key-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx',
-            // Off in production. The route tests still cover them.
-            NATIVE_TEXT_AI: 'enabled',
           },
         },
       },
