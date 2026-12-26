@@ -86,6 +86,20 @@ describe('plant-only answers', () => {
     expect(text).not.toMatch(OFF_TOPIC);
   });
 
+  it.each([
+    [{ species_slug: 'not_listed', species_label: 'Basil' }, 'not_listed'],
+    [{ species_slug: 'monstera', species_label: 'Monstera Adansonii' }, 'monstera_adansonii'],
+    [{ species_slug: 'monstera' }, 'not_listed'],
+  ])('never turns %j into a different plant', async (answer, expected) => {
+    const { json } = await ask('identify', { is_plant: true, confidence: 95, ...answer });
+    expect(json.data.species_slug).toBe(expected);
+  });
+
+  it('gives no treatment for a symptom with several causes', async () => {
+    const { json } = await ask('diagnose', { is_plant: true, disease_slug: 'chlorosis', confidence: 90 });
+    expect(json.data).toMatchObject({ disease_slug: 'unknown', fix_steps: [] });
+  });
+
   it('uses our own name, even when the code is real and the label is not', async () => {
     const { json, text } = await ask('identify', {
       is_plant: true,
@@ -174,9 +188,12 @@ describe('plant-only answers', () => {
 
 describe('older phone backend', () => {
   const env = { OPENROUTER_API_KEY: 'test-only' } as never;
-  it.each(['consult', 'review'])('keeps the %s text route off by default', async (route) => {
+  it.each(['consult', 'review'])('keeps the %s text route off, whatever the settings', async (route) => {
     const calls = vi.spyOn(globalThis, 'fetch');
-    const res = await nativeApp.fetch(new Request('https://api.test/api/' + route, { method: 'POST', body: '{}' }), env);
+    const res = await nativeApp.fetch(new Request('https://api.test/api/' + route, { method: 'POST', body: '{}' }), {
+      ...(env as object),
+      NATIVE_TEXT_AI: 'enabled',
+    } as never);
     expect(res.status).toBe(503);
     expect(calls).not.toHaveBeenCalled();
   });
