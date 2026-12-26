@@ -323,7 +323,7 @@ function normalizeSeverity(raw: unknown): DiagnoseSeverity {
   // forms ("sévère") fall through to the 'medium' default.
   const head = raw.toLowerCase().match(/^[^a-z]*([a-z]+)/)?.[1];
   if (!head) return 'medium';
-  return SEVERITY_SYNONYMS[head] ?? 'medium';
+  return Object.prototype.hasOwnProperty.call(SEVERITY_SYNONYMS, head) ? SEVERITY_SYNONYMS[head] : 'medium';
 }
 
 export function parseDiagnose(raw: string): ParsedDiagnose | null {
