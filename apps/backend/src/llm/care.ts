@@ -73,6 +73,11 @@ const LIMITS: Record<string, [min: number, max: number]> = { overwatering: [2, 1
 /** Same cutoff as a clear result in the web app. */
 const CLEAR = 70;
 
+/** A watering problem the model reports while saying it sees no damage. It came from the records, not the photo. */
+export const onlyFromRecords = (slug: string, content: string) =>
+  Object.prototype.hasOwnProperty.call(LIMITS, slug) &&
+  safeJsonParse<Record<string, unknown>>(content)?.visible_damage === false;
+
 /**
  * The model's number, if the result is clear, about watering and within the limits for that problem.
  * The model must also say it saw damage, so records alone can't move a date.

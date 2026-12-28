@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { Env } from './env';
 import { callGemini, callPilotVision, GEMINI_MODELS } from './llm/openrouter';
-import { approveNextCheck, carePrompt, readCare } from './llm/care';
+import { approveNextCheck, carePrompt, onlyFromRecords, readCare } from './llm/care';
 import {
   approveDiagnose,
   approveIdentify,
@@ -173,8 +173,9 @@ app.post(
     const content = scaleConfidence(result.content);
     const parsedAnswer = identify ? parseIdentify(content) : parseDiagnose(content);
     if (!parsedAnswer) return c.json(error('invalid_response'), 502);
-    const data =
-      'species_slug' in parsedAnswer ? approveIdentify(parsedAnswer) : approveDiagnose(parsedAnswer);
+    let data = 'species_slug' in parsedAnswer ? approveIdentify(parsedAnswer) : approveDiagnose(parsedAnswer);
+    if (care && 'disease_slug' in data && onlyFromRecords(data.disease_slug, content))
+      data = approveDiagnose({ ...data, disease_slug: 'unknown' });
     const nextCheck =
       care && 'disease_slug' in data
         ? approveNextCheck(data.disease_slug, data.confidence, content)

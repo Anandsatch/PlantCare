@@ -73,6 +73,15 @@ describe('watering details with a health check', () => {
     expect(prompt).not.toContain('next_soil_check_days');
   });
 
+  it('calls a watering problem without visible damage unclear, but keeps a pest', async () => {
+    const water = await ask({ ...overwatered, visible_damage: false }, [JSON.stringify(care)]);
+    expect(water.json.data).toMatchObject({ disease_slug: 'unknown', confidence: 0, fix_steps: [] });
+    expect(water.json.data).not.toHaveProperty('next_soil_check_days');
+    vi.restoreAllMocks();
+    const pest = await ask({ ...overwatered, disease_slug: 'spider_mites', visible_damage: false }, [JSON.stringify(care)]);
+    expect(pest.json.data).toMatchObject({ disease_slug: 'spider_mites', confidence: 85 });
+  });
+
   it.each([
     ['text', ['What is the capital of France?']],
     ['two sets', [JSON.stringify(care), JSON.stringify(care)]],
