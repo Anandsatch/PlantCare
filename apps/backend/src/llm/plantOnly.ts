@@ -318,6 +318,9 @@ function findSpecies(value: string): Species | undefined {
   return speciesBySlug.get(own(SPECIES_ALIASES, slug) ?? slug) ?? speciesByLabel.get(slug);
 }
 
+/** Our name for a species code. Undefined when it is not on our list. */
+export const speciesName = (slug: string) => findSpecies(slug)?.label;
+
 /** Did the model say the photo shows a plant? Null when it gave no usable answer. */
 export function readRelevance(content: string): boolean | null {
   const answer = safeJsonParse<Record<string, unknown>>(content)?.is_plant;

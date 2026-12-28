@@ -53,6 +53,11 @@ so use synthetic locations. Run the tests for mocked success and error paths.
   species or condition from the lists in `src/llm/plantOnly.ts`. Names and care steps shown
   in the app come from that file. A photo without a plant gets a fixed refusal, and any
   other text from a model is dropped. Uploads with extra fields or files return 400.
+- A health check may also carry one `care` field with watering details: species, indoor or
+  outdoor, schedule, recent waterings, next care date and last soil check, as whole days.
+  `src/llm/care.ts` checks every value and writes it into the prompt in fixed words. The plant's
+  name is never included. For a clear watering problem, the model may answer with the days until
+  the next soil check. A number outside the limits in that file is dropped.
 - If Google fails, it makes one OpenRouter call of at most 22 seconds, and up to
   two more if the free models quickly report they are busy. Each call lists up to
   three free image models, and OpenRouter
