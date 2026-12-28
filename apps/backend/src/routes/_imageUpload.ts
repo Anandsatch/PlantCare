@@ -17,13 +17,19 @@ export type ValidatedImageUpload = {
   mime: string;
   bytes: Uint8Array;
   imageDataUrl: string;
+  /** The text of the `extra` field, if one was allowed and sent. */
+  extra?: string;
 };
 
 export type ParseImageUploadResult =
   | { ok: true; upload: ValidatedImageUpload }
   | { ok: false; response: Response };
 
-export async function parseImageUpload(c: Pick<Context<HonoEnv>, 'req' | 'json'>): Promise<ParseImageUploadResult> {
+/** `extra` names one text field that may come with the photo. The caller must check what it holds. */
+export async function parseImageUpload(
+  c: Pick<Context<HonoEnv>, 'req' | 'json'>,
+  extra?: string,
+): Promise<ParseImageUploadResult> {
   const deviceId = c.req.header('X-Device-Id');
   if (!deviceId || deviceId.length < 8 || deviceId.length > 128) {
     return errResponse(c, 400, 'missing_or_invalid_device_id');
@@ -36,9 +42,14 @@ export async function parseImageUpload(c: Pick<Context<HonoEnv>, 'req' | 'json'>
     return errResponse(c, 400, 'invalid_multipart');
   }
 
-  // One photo and nothing else. Extra text or files never reach a model.
+  // One photo, and at most one field the caller asked for. Other text or files never reach a model.
   const fields = [...form.keys()];
-  if (fields.includes('image') && fields.length > 1) {
+  const extras = extra === undefined ? [] : form.getAll(extra);
+  if (
+    (fields.includes('image') && fields.length - extras.length > 1) ||
+    extras.length > 1 ||
+    (extras.length === 1 && typeof extras[0] !== 'string')
+  ) {
     return errResponse(c, 400, 'unexpected_fields');
   }
 
@@ -68,7 +79,13 @@ export async function parseImageUpload(c: Pick<Context<HonoEnv>, 'req' | 'json'>
 
   return {
     ok: true,
-    upload: { deviceId, mime, bytes, imageDataUrl: toDataUrl(mime, bytes) },
+    upload: {
+      deviceId,
+      mime,
+      bytes,
+      imageDataUrl: toDataUrl(mime, bytes),
+      ...(extras.length === 1 && { extra: extras[0] as unknown as string }),
+    },
   };
 }
 

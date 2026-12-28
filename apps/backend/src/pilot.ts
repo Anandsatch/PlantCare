@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { Env } from './env';
 import { callGemini, callPilotVision, GEMINI_MODELS } from './llm/openrouter';
+import { approveNextCheck, carePrompt, onlyFromRecords, readCare } from './llm/care';
 import {
   approveDiagnose,
   approveIdentify,
@@ -142,9 +143,12 @@ app.post(
   async (c) => {
     const apiKey = c.env.OPENROUTER_API_KEY;
     if (!apiKey || apiKey === 'disabled') return noService();
-    const parsed = await parseImageUpload(c);
-    if (!parsed.ok) return parsed.response;
     const identify = c.req.param('action') === 'identify';
+    const parsed = await parseImageUpload(c, identify ? undefined : 'care');
+    if (!parsed.ok) return parsed.response;
+    const { extra } = parsed.upload;
+    const care = extra === undefined ? undefined : readCare(extra);
+    if (care === null) return c.json(error('invalid_care'), 400);
     // Deliberately go straight to the free transport and shared parsers.
     // The native escalation router is never part of this request path.
     const { result, busy } = await askFreeModels(
@@ -153,7 +157,7 @@ app.post(
         apiKey,
         imageDataUrl: parsed.upload.imageDataUrl,
         signal: c.req.raw.signal,
-        systemPrompt: identify ? PILOT_PROMPT_IDENTIFY : PILOT_PROMPT_DIAGNOSE,
+        systemPrompt: identify ? PILOT_PROMPT_IDENTIFY : PILOT_PROMPT_DIAGNOSE + (care ? carePrompt(care) : ''),
       },
       c.env.GOOGLE_API_KEY,
     );
@@ -169,12 +173,17 @@ app.post(
     const content = scaleConfidence(result.content);
     const parsedAnswer = identify ? parseIdentify(content) : parseDiagnose(content);
     if (!parsedAnswer) return c.json(error('invalid_response'), 502);
-    const data =
-      'species_slug' in parsedAnswer ? approveIdentify(parsedAnswer) : approveDiagnose(parsedAnswer);
+    let data = 'species_slug' in parsedAnswer ? approveIdentify(parsedAnswer) : approveDiagnose(parsedAnswer);
+    if (care && 'disease_slug' in data && onlyFromRecords(data.disease_slug, content))
+      data = approveDiagnose({ ...data, disease_slug: 'unknown' });
+    const nextCheck =
+      care && 'disease_slug' in data
+        ? approveNextCheck(data.disease_slug, data.confidence, content)
+        : undefined;
     return c.json({
       ok: true,
       kind: 'success',
-      data: { ...data, source: 'free', latency_ms: result.latency_ms },
+      data: { ...data, ...(nextCheck !== undefined && { next_soil_check_days: nextCheck }), source: 'free', latency_ms: result.latency_ms },
     });
   },
 );

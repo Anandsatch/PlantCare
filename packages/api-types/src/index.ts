@@ -76,8 +76,23 @@ export type DiagnoseResponse = {
   severity: DiagnoseSeverity;
   fix_steps: string[]; // 0..8 short imperative bullets
   alternatives: DiagnoseAlternative[];
+  /** Web pilot only. Days until the next soil check, for a clear watering problem sent with `DiagnoseCare`. */
+  next_soil_check_days?: number;
   source: DiagnoseSource;
   latency_ms: number;
+};
+
+/** Web pilot only. Sent as JSON in the `care` field beside the photo. Whole days throughout. */
+export type DiagnoseCare = {
+  species_slug: string;
+  indoor: boolean;
+  /** Usual days between waterings. Null without a schedule. */
+  interval_days: number | null;
+  /** How long ago each recent watering was, newest first. At most 5. */
+  watered_days_ago: number[];
+  /** 0 when the plant needs water or a soil check now. Null when nothing is planned. */
+  next_care_in_days: number | null;
+  soil_check: { feel: 'dry' | 'damp' | 'wet'; days_ago: number } | null;
 };
 
 // ─── /api/consult (E1-003) ──────────────────────────────────────────────
