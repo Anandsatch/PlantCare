@@ -119,6 +119,13 @@ const fields: { [K in keyof Required<Plant>]: (value: unknown) => Plant[K] } = {
     must(feel === 'dry' || feel === 'damp' || feel === 'wet');
     return { feel, at: time(at), ...(recheck === undefined ? {} : { recheck: time(recheck) }) };
   }),
+  adjustment: optional((value) => {
+    const { cause, at, until } = record(value);
+    must(cause === 'overwatering' || cause === 'underwatering');
+    const moved = { cause, at: time(at), until: time(until) } as const;
+    must(moved.at <= moved.until);
+    return moved;
+  }),
   checks: optional((value) => {
     must(Array.isArray(value) && value.length <= MAX_CHECKS);
     const checks = value.map((item) => {

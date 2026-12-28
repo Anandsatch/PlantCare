@@ -97,7 +97,18 @@ async function run() {
         const upload = await new Response(data, {
           headers: { 'Content-Type': req.headers()['content-type'] },
         }).formData();
-        assert.deepEqual([...upload.keys()], ['image']);
+        // Only a check on a saved plant adds its watering details, and never its name.
+        const savedPlant = pathname === '/api/diagnose' && !calls.includes('/api/diagnose');
+        assert.deepEqual([...upload.keys()], savedPlant ? ['image', 'care'] : ['image']);
+        if (savedPlant)
+          assert.deepEqual(JSON.parse(upload.get('care')), {
+            species_slug: 'monstera_deliciosa',
+            indoor: true,
+            interval_days: 7,
+            watered_days_ago: [],
+            next_care_in_days: 0,
+            soil_check: null,
+          });
         assert.equal(upload.get('image').name, 'plant.jpg');
         assert.equal(upload.get('image').type, 'image/jpeg');
         calls.push(pathname);

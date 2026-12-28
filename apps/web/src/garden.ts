@@ -1,3 +1,4 @@
+import type { DiagnoseCare } from '@plantcare/api-types';
 import { SPECIES_CATALOG } from '../../mobile/src/screens/speciesCatalog';
 import {
   applyWeatherModifier,
@@ -9,6 +10,10 @@ import { getIntervalDays } from '../../mobile/src/watering/species';
 export type SoilFeel = 'dry' | 'damp' | 'wet';
 /** The text of one health check. `at` is when the result arrived, and tells checks apart. */
 export type HealthCheck = { at: number; heading: string; detail: string; steps?: string[] };
+/** A clear watering problem from a health check. `days` until the next soil check is missing if the answer had none. */
+export type WaterProblem = { cause: 'overwatering' | 'underwatering'; days?: number };
+/** A health check moved the next soil check to `until`. The schedule itself stays as it was. */
+export type Adjustment = { cause: WaterProblem['cause']; at: number; until: number };
 export type Plant = {
   id: string;
   name: string;
@@ -22,6 +27,8 @@ export type Plant = {
   /** The latest soil check. A newer watering removes it. */
   soilCheck?: { feel: SoilFeel; at: number; recheck?: number }; // `recheck`: see answerSoil.
   checks?: HealthCheck[];
+  /** Counts until a newer watering or soil check. See activeAdjustment. */
+  adjustment?: Adjustment;
 };
 
 const aliases = new Map(
@@ -73,10 +80,26 @@ const REST: Record<string, number> = {
 const restDays = (p: Plant) =>
   Object.prototype.hasOwnProperty.call(REST, p.species) ? REST[p.species] : WAIT.wet.noSchedule;
 
+/**
+ * The health check date that currently decides the plant's status. A watering or soil check since then ends it.
+ * Nothing removes it, so taking back a watering logged by mistake brings it back.
+ */
+export function activeAdjustment(p: Plant, nowMs = Date.now()) {
+  const { adjustment } = p;
+  if (!adjustment || nowMs < adjustment.at) return null;
+  if (p.soilCheck && p.soilCheck.at >= adjustment.at) return null;
+  // Only the day is known for a past watering, so one on the day of the health check counts as newer.
+  const day = localDay(new Date(adjustment.at));
+  const watered = p.waterings.some((t) =>
+    p.dateOnly?.[t] === undefined ? t >= adjustment.at : p.dateOnly[t] >= day,
+  );
+  return watered ? null : adjustment;
+}
+
 /** The soil check that currently decides the plant's status. `until` is null for dry soil. */
 export function activeSoilCheck(p: Plant, nowMs = Date.now()) {
   // Ignore a check dated in the future (the phone clock was wrong).
-  if (!p.soilCheck || nowMs < p.soilCheck.at) return null;
+  if (!p.soilCheck || nowMs < p.soilCheck.at || activeAdjustment(p, nowMs)) return null;
   const { feel, at } = p.soilCheck;
   if (feel === 'dry') return { feel, at, until: null };
   const { share, min, noSchedule } = WAIT[feel];
@@ -87,7 +110,7 @@ export function activeSoilCheck(p: Plant, nowMs = Date.now()) {
 
 /** Save an answer. Dry soil keeps the recheck date the last damp or wet answer gave, so waiting for it isn't late. */
 export function answerSoil(p: Plant, feel: SoilFeel, at: number): Plant {
-  const recheck = feel === 'dry' ? (activeSoilCheck(p, at)?.until ?? p.soilCheck?.recheck) : undefined;
+  const recheck = feel === 'dry' ? (activeAdjustment(p, at)?.until ?? activeSoilCheck(p, at)?.until ?? p.soilCheck?.recheck) : undefined;
   return { ...p, soilCheck: recheck === undefined ? { feel, at } : { feel, at, recheck } };
 }
 
@@ -106,6 +129,8 @@ const dateNumber = (ms: number) => {
 };
 
 export function status(p: Plant, weather: WateringEngineWeather | null, nowMs = Date.now()) {
+  const moved = activeAdjustment(p, nowMs);
+  if (moved) return nowMs < moved.until ? 'skip' : 'check_soil';
   const check = activeSoilCheck(p, nowMs);
   if (check) {
     if (check.until === null) return 'water';
@@ -133,6 +158,8 @@ export function status(p: Plant, weather: WateringEngineWeather | null, nowMs = 
 
 /** When the plant next needs a look, or when it first needed water. Null without a watering to count from. */
 export function dueAt(p: Plant, weather: WateringEngineWeather | null, nowMs = Date.now()) {
+  const moved = activeAdjustment(p, nowMs);
+  if (moved) return moved.until;
   const check = activeSoilCheck(p, nowMs);
   if (check?.until != null) return check.until;
   const scheduled = scheduledAt(p, weather);
@@ -151,6 +178,8 @@ export function dueAt(p: Plant, weather: WateringEngineWeather | null, nowMs = D
  * An outdoor plant on the automatic schedule is worked out with the forecast given here.
  */
 export function nextChange(p: Plant, weather: WateringEngineWeather | null, nowMs = Date.now()) {
+  const moved = activeAdjustment(p, nowMs);
+  if (moved) return nowMs < moved.until ? { at: moved.until, state: 'check_soil' as const } : null;
   const last = p.waterings.at(-1);
   const scheduled = scheduledAt(p, weather);
   // Every moment at which status() can change. A check dated in the future starts counting then.
@@ -169,6 +198,48 @@ export function nextChange(p: Plant, weather: WateringEngineWeather | null, nowM
     if (state !== current) return { at, state };
   }
   return null;
+}
+
+/** When the plant next needs care. Now, if it already does. Null if nothing is planned. */
+export function nextCareAt(p: Plant, weather: WateringEngineWeather | null, nowMs = Date.now()) {
+  return status(p, weather, nowMs) === 'skip' ? (nextChange(p, weather, nowMs)?.at ?? null) : nowMs;
+}
+
+/** What a health check sends with the photo. Never the plant's name. */
+export function careDetails(p: Plant, weather: WateringEngineWeather | null, nowMs = Date.now()): DiagnoseCare {
+  const today = dateNumber(nowMs);
+  const ago = (at: number) => Math.min(3650, Math.max(0, today - dateNumber(at)));
+  const next = nextCareAt(p, weather, nowMs);
+  return {
+    species_slug: p.species,
+    indoor: p.indoor,
+    interval_days: p.interval ?? baseDays(p),
+    watered_days_ago: p.waterings
+      .slice(-5)
+      .reverse()
+      .map((t) => ago(p.dateOnly?.[t] ? +new Date(p.dateOnly[t] + 'T12:00:00') : t)),
+    next_care_in_days: next === null ? null : Math.min(90, Math.max(0, dateNumber(next) - today)),
+    soil_check: p.soilCheck ? { feel: p.soilCheck.feel, days_ago: ago(p.soilCheck.at) } : null,
+  };
+}
+
+// How many days a soil check outranks a photo. A starting guess for the field trial.
+const RECENT_SOIL_DAYS = 2;
+/** A recent soil check that doesn't fit a watering problem seen in a photo. */
+export function soilDisagrees(p: Plant, cause: WaterProblem['cause'], nowMs = Date.now()) {
+  const { soilCheck } = p;
+  if (!soilCheck || nowMs < soilCheck.at || dateNumber(nowMs) - dateNumber(soilCheck.at) > RECENT_SOIL_DAYS) return null;
+  return (soilCheck.feel === 'dry') === (cause === 'overwatering') ? soilCheck : null;
+}
+
+/** Move the next soil check: only later for overwatering, only sooner for underwatering. */
+export function adjust(p: Plant, { cause, days }: WaterProblem, weather: WateringEngineWeather | null, at: number): Plant {
+  if (days === undefined || soilDisagrees(p, cause, at)) return p;
+  // Exact hours, like a soil check, so travel and clock changes can't shift it.
+  const until = at + days * DAY;
+  const planned = nextCareAt(p, weather, at);
+  if (planned !== null && (cause === 'overwatering' ? until <= planned : until >= planned)) return p;
+  return { ...p, adjustment: { cause, at, until } };
 }
 
 /** Today's date minus the date the plant was due. Null unless it needs water now. */
@@ -306,7 +377,8 @@ export const restorePlants = (incoming: Plant[], replace: boolean) =>
 /** Leave `photo` out to keep the current one. Null removes it. */
 export type Edit = Pick<Plant, 'name' | 'interval'> & Partial<Pick<Plant, 'photo'>>;
 export function applyEdit(p: Plant, { name, interval, photo = p.photo }: Edit): Plant {
-  return { ...p, name, interval, photo };
+  // A new schedule is the owner's latest word.
+  return { ...p, name, interval, photo, ...(interval !== p.interval && p.adjustment && { adjustment: undefined }) };
 }
 export function record(p: Plant, time: number): Plant {
   // An entry dated in the future (the phone clock was wrong) must not block new ones.
@@ -375,6 +447,25 @@ export const saveCheck = (id: string, check: HealthCheck) =>
     id,
     (p) => addCheck(p, check),
     (_, plant) => plant,
+  );
+/** Keep a result about watering and move the next soil check in one step. */
+export const saveWaterProblem = (
+  id: string,
+  check: HealthCheck,
+  problem: WaterProblem,
+  weather: WateringEngineWeather | null,
+) =>
+  update(
+    id,
+    (p) => addCheck(adjust(p, problem, weather, check.at), check),
+    (before, after) => ({ before, after }),
+  );
+/** Go back to the dates from before a health check. A change made since then stays. */
+export const switchBack = (id: string, at: number, earlier?: Adjustment) =>
+  update(
+    id,
+    (p) => (p.adjustment?.at === at ? { ...p, adjustment: earlier } : p),
+    (before, plant) => ({ plant, switched: plant !== before }),
   );
 export const deleteCheck = (id: string, at: number) =>
   update(
