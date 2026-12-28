@@ -57,6 +57,27 @@
   color: var(--muted);
   font: 400 0.84rem/1.5 var(--sans);
 }
+/* What a health check did to the dates. */
+.pc-water {
+  display: grid;
+  justify-items: start;
+  gap: 0.65rem;
+  margin-block-start: 0.35rem;
+}
+.pc-finding .pc-water p.moved {
+  color: var(--ink);
+  font: 600 1rem/1.45 var(--sans);
+}
+.pc-water .soil {
+  justify-self: stretch;
+  margin: 0;
+}
+.pc-photo .pc-water button.answer {
+  text-align: left;
+}
+.pc-water button.answer small {
+  font-weight: 400;
+}
 .pc-finding:focus {
   outline: none;
 }

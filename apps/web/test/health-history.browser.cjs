@@ -139,7 +139,7 @@ async function run() {
     assert.equal(await page.getByText('Health checks').count(), 0);
     await take(page, 'plant-without-checks');
     await page.getByRole('link', { name: /Check plant health/ }).click();
-    await page.getByText('Nothing changes in your garden unless you save the result.').waitFor();
+    await page.getByText('If it shows a clear watering problem, PlantCare saves the result').waitFor();
     assert.equal(await page.getByText('won’t change your garden').count(), 0);
 
     // Unclear and failed results can't be saved.

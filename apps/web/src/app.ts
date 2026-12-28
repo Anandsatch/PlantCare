@@ -1,10 +1,12 @@
 import { mountBackup } from './backup';
 import { clearDraft, dateAnswer, readAnswer, readDraft, saveDraft, type Draft } from './draft';
 import {
+  activeAdjustment,
   activeSoilCheck,
   baseDays,
   byUrgency,
   canonical,
+  careDetails,
   catalog,
   checkSoil,
   daysLate,
@@ -12,6 +14,7 @@ import {
   dueAt,
   editPlant,
   localDay,
+  nextCareAt,
   pastTime,
   readGarden,
   removeSavedWatering,
@@ -19,7 +22,10 @@ import {
   saveCheck,
   savePlant,
   saveSoilAnswer,
+  saveWaterProblem,
+  soilDisagrees,
   status,
+  switchBack,
   undo,
   usesWeather,
   water,
@@ -28,9 +34,12 @@ import {
   week,
   withLastWatering,
   yesterday,
+  type Adjustment,
   type Change,
+  type HealthCheck,
   type Plant,
   type SoilFeel,
+  type WaterProblem,
 } from './garden';
 import { mountHistory } from './history';
 import { nextCare } from './next-care';
@@ -176,6 +185,12 @@ function soilAdvice({ feel, at, until }: NonNullable<ReturnType<typeof activeSoi
   if (Date.now() >= until)
     return found + 'Check it again.' + drain.replace(' then', '');
   return found + 'Don’t water yet. Check again ' + dayName(until) + '.' + drain;
+}
+function adjustmentAdvice(p: Plant, { cause, at, until }: Adjustment) {
+  const found = 'Signs of ' + cause + ' on ' + dateLabel(new Date(at)) + '. ';
+  if (Date.now() >= until) return found + 'Check the soil before you water.';
+  const wait = cause === 'overwatering' ? 'Don’t water yet. ' : '';
+  return found + wait + 'Check the soil ' + dayName(until) + '.' + (p.interval ? ' Your own schedule continues after the next watering.' : '');
 }
 const soilQuestion =
   '<h2 tabindex="-1">How does the soil feel?</h2>' +
@@ -737,6 +752,7 @@ function detail(initial: Plant) {
     '<div id="verdict" tabindex="-1"></div><div id="soil" class="soil" hidden></div><p id="next"></p><p id="advice" role="status"></p>' +
     '<button id="soilFirst" class="plain" hidden>Check the soil first</button>' +
     '<button id="undoSoil" class="plain" hidden>Undo soil check</button>' +
+    '<button id="switchBack" class="plain" hidden></button>' +
     '<button id="location" class="plain" hidden>Garden weather</button></div></section>' +
     '<section class="ledger"><h2>Watering history</h2><p id="last" tabindex="-1"></p><div id="week"></div>' +
     '<button class="primary" id="water">Mark watered</button>' +
@@ -827,6 +843,12 @@ function detail(initial: Plant) {
     await changeSoil(() => restoreSoilCheck(p.id, previousCheck));
     if (p.soilCheck !== undone) previousCheck = undefined;
   };
+  el('switchBack').onclick = async () => {
+    const moved = activeAdjustment(p);
+    if (!moved) return;
+    await changeSoil(() => switchBack(p.id, moved.at));
+    if (verdict.isConnected && !activeAdjustment(p)) verdict.focus({ preventScroll: true });
+  };
   soil.onclick = async (event) => {
     const { feel, act } = (event.target as Element).closest<HTMLElement>('button')?.dataset ?? {};
     if (feel) {
@@ -845,6 +867,7 @@ function detail(initial: Plant) {
   renderCare = () => {
     const state = status(p, getWeather());
     const check = activeSoilCheck(p);
+    const moved = activeAdjustment(p);
     // A refresh runs every minute. Leave unchanged parts alone to keep focus in place.
     const chip = state === 'water' && panel !== 'dry' ? dueCard(p) : care(p, ['check_soil']);
     if (chip !== shown) {
@@ -856,8 +879,12 @@ function detail(initial: Plant) {
     el('soilFirst').hidden = asking ? state === 'check_soil' : state !== 'water' || !!check;
     el('soilFirst').textContent = asking ? 'Close soil check' : 'Check the soil first';
     el('undoSoil').hidden = !check || state === 'check_soil';
+    el('switchBack').hidden = !moved;
+    el('switchBack').textContent = p.interval ? 'Switch back to my schedule' : 'Switch back to the usual dates';
     el('location').hidden = !usesWeather(p);
-    const advice = check
+    const advice = moved
+      ? adjustmentAdvice(p, moved)
+      : check
       ? soilAdvice(check)
       : p.interval
       ? 'Your schedule: every ' + (p.interval === 1 ? 'day.' : p.interval + ' days.')
@@ -870,8 +897,8 @@ function detail(initial: Plant) {
           (state === 'skip' ? 'again ' + dayName(dueAt(p, getWeather()) ?? Date.now()) : 'before watering') +
           '.';
     if (el('advice').textContent !== advice) el('advice').textContent = advice;
-    // After a soil check, or with no schedule, the advice already says when to check.
-    const coming = check || !(p.interval ?? baseDays(p)) ? '' : nextCare(p, getWeather());
+    // After a health check or soil check, or with no schedule, the advice already says when to check.
+    const coming = moved || check || !(p.interval ?? baseDays(p)) ? '' : nextCare(p, getWeather());
     el('next').textContent = coming && coming + '.';
     el('last').textContent = last(p);
     el('week').innerHTML = week(p.waterings, new Date(), p.dateOnly)
@@ -1006,6 +1033,105 @@ function showChecks(host: HTMLElement, plant: Plant, onDelete: (saved: Plant) =>
     }
   };
 }
+/** Save a watering problem, then say what changed and offer the way back. */
+async function saveProblem(id: string, result: HealthCheck, problem: WaterProblem, host: HTMLElement) {
+  const on = (at: number | null) =>
+    at === null || localDay(new Date(at)) === localDay(new Date()) ? 'today' : dateLabel(new Date(at));
+  const line = (text: string) => {
+    const p = document.createElement('p');
+    p.textContent = text;
+    host.append(p);
+    return p;
+  };
+  const action = (label: string, run: () => Promise<void>) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    button.onclick = async () => {
+      if (button.disabled) return;
+      button.disabled = true;
+      await run();
+      button.disabled = false;
+    };
+    host.append(button);
+  };
+  host.replaceChildren();
+  let saved: Awaited<ReturnType<typeof saveWaterProblem>>;
+  const weather = getWeather();
+  try {
+    saved = await saveWaterProblem(id, result, problem, weather);
+  } catch {
+    line('Couldn’t save this result, so your dates haven’t changed. Check storage space and try again.');
+    action('Try again', () => saveProblem(id, result, problem, host));
+    return;
+  }
+  void dropDraft();
+  const { before, after } = saved;
+  const kept = ' The result is saved to this plant’s page, without the photo.';
+  const moved = after.adjustment?.at === result.at ? after.adjustment : null;
+  const doubt = soilDisagrees(before, problem.cause, result.at);
+  if (moved) {
+    const from = nextCareAt(before, weather, result.at);
+    line(
+      'Next soil check moved ' +
+        (from === null ? '' : 'from ' + on(from) + ' ') +
+        'to ' + on(moved.until) + ' after signs of ' + problem.cause + '.' +
+        (after.interval ? ' This replaces your own schedule until the next watering.' : ''),
+    ).className = 'moved';
+    line(kept.trim());
+    action('Switch back', async () => {
+      try {
+        await switchBack(id, result.at, before.adjustment);
+        host.replaceChildren();
+        const done = line('Switched back. Your dates are as they were before this check.');
+        done.tabIndex = -1;
+        done.focus();
+      } catch {
+        host.querySelector('.error')?.remove();
+        line('Couldn’t switch back. Try again.').className = 'error';
+      }
+    });
+  } else if (doubt) {
+    line(
+      'You found ' + doubt.feel + ' soil on ' + dateLabel(new Date(doubt.at)) +
+        ', which doesn’t fit this result. Your dates haven’t changed. Check the soil again to be sure.',
+    ).className = 'moved';
+    line(kept.trim());
+    const question = document.createElement('div');
+    question.className = 'soil';
+    question.innerHTML = soilQuestion;
+    host.append(question);
+    let busy = false;
+    question.onclick = async (event) => {
+      const feel = (event.target as Element).closest<HTMLElement>('button')?.dataset.feel as SoilFeel | undefined;
+      if (!feel || busy) return;
+      busy = true;
+      try {
+        const p = await saveSoilAnswer(id, feel);
+        const check = activeSoilCheck(p);
+        question.innerHTML = '<p tabindex="-1"></p>';
+        const done = question.querySelector('p')!;
+        done.textContent = check ? soilAdvice(check) : 'Soil check saved.';
+        done.focus();
+      } catch {
+        const error = question.querySelector('.error');
+        if (error) error.textContent = 'Couldn’t save this answer. Check storage and try again.';
+      }
+      busy = false;
+    };
+  } else {
+    const state = status(after, weather);
+    const next = nextCareAt(after, weather);
+    line(
+      (state === 'water'
+        ? 'This plant already needs water today, so your dates haven’t changed.'
+        : problem.days === undefined || next === null
+          ? 'Your dates haven’t changed.'
+          : 'This plant is already due for a look ' + (on(next) === 'today' ? 'today' : 'on ' + on(next)) + ', so your dates haven’t changed.') +
+        kept,
+    );
+  }
+}
 function diagnose(p?: Plant, draft?: Draft) {
   const path = p ? '/plant/' + p.id : '/';
   document.title = 'Plant check · PlantCare';
@@ -1026,6 +1152,8 @@ function diagnose(p?: Plant, draft?: Draft) {
         { page: p ? '/check/' + p.id : '/check', photo: chosen && (await chosen.arrayBuffer()) },
         stillHere,
       ),
+    care: p && (() => careDetails(p, getWeather())),
+    onWaterProblem: p && ((result, problem, host) => saveProblem(p.id, result, problem, host)),
     onSave:
       p &&
       (async (result) => {

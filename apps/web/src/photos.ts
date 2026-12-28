@@ -1,6 +1,8 @@
-import type { ApiResult, DiagnoseResponse, IdentifyResponse } from '@plantcare/api-types';
+import type { ApiResult, DiagnoseCare, DiagnoseResponse, IdentifyResponse } from '@plantcare/api-types';
+import type { WaterProblem } from './garden';
 
 type Mode = 'identify' | 'diagnose';
+type Result = { at: number; heading: string; detail: string; steps?: string[] };
 type Options = {
   /** `choose` only picks a photo. It never sends one. */
   mode: Mode | 'choose';
@@ -12,7 +14,11 @@ type Options = {
   /** Where to show the identify result. Defaults to the photo area. */
   results?: HTMLElement;
   /** Keeps a clear health result. Resolves to a problem to show, or to nothing once it is saved. */
-  onSave?: (result: { at: number; heading: string; detail: string; steps?: string[] }) => Promise<string | void>;
+  onSave?: (result: Result) => Promise<string | void>;
+  /** Watering details to send with the photo. */
+  care?: () => DiagnoseCare;
+  /** Keeps a clear watering problem right away and shows what changed in `host`. */
+  onWaterProblem?: (result: Result, problem: WaterProblem, host: HTMLElement) => Promise<void>;
   /** Keeps what was entered, because signing in reloads the app. False if the person left meanwhile. */
   onSignIn?: (stillHere: () => boolean) => Promise<boolean>;
   onClose: () => void;
@@ -26,6 +32,8 @@ type Finding = {
   steps?: string[];
   /** A health result clear enough to keep. */
   conclusive?: boolean;
+  /** Set when a clear result is about watering. */
+  water?: WaterProblem;
 };
 
 const unreadable = 'Couldn’t open this photo. Try another photo or choose a JPEG.';
@@ -199,7 +207,11 @@ export function interpretPhoto(mode: Mode, wire: unknown): Finding {
     };
   }
   const steps = readSteps((data as DiagnoseResponse).fix_steps);
+  const days = (data as DiagnoseResponse).next_soil_check_days;
   return {
+    ...((slug === 'overwatering' || slug === 'underwatering') && {
+      water: { cause: slug, ...(Number.isInteger(days) && days! >= 0 && days! <= 14 && { days }) },
+    }),
     heading: 'Possible cause · ' + label,
     detail: score + ' · Confirm the signs before treating.',
     steps: steps.length
@@ -225,10 +237,12 @@ export async function analyzePhoto(
   signal: AbortSignal,
   request: typeof fetch = fetch,
   timeoutMs = 30_000,
+  care?: DiagnoseCare,
 ): Promise<Finding> {
   if (photo.type !== 'image/jpeg' || !photo.size) throw new PhotoError(unreadable);
   const body = new FormData();
   body.set('image', photo, 'plant.jpg');
+  if (care) body.set('care', JSON.stringify(care));
   const controller = new AbortController();
   const cancel = () => controller.abort();
   signal.throwIfAborted();
@@ -404,9 +418,11 @@ export function mountPhotos(host: HTMLElement, options: Options) {
         : !photo
           ? 'Show the affected area in even light. ' +
             (options.onSave
-              ? 'Nothing changes in your garden unless you save the result.'
+              ? 'If it shows a clear watering problem, PlantCare saves the result and moves the next soil check. You can switch back.'
               : 'This check won’t change your garden.')
-          : 'Only the resized photo goes to the AI service when you start a check.';
+          : options.care
+            ? 'The resized photo and this plant’s species, watering dates and last soil check go to the AI service when you start a check. Its name doesn’t.'
+            : 'Only the resized photo goes to the AI service when you start a check.';
   }
 
   function resetRequest() {
@@ -491,7 +507,7 @@ export function mountPhotos(host: HTMLElement, options: Options) {
     answer.textContent = identify ? 'Identifying species…' : 'Looking closely…';
     update();
     try {
-      const finding = await analyzePhoto(options.mode, photo, controller.signal);
+      const finding = await analyzePhoto(options.mode, photo, controller.signal, fetch, undefined, options.care?.());
       if (controller.signal.aborted) return;
       answer.replaceChildren(element('h3', finding.heading), element('p', finding.detail));
       if (finding.steps) {
@@ -510,8 +526,15 @@ export function mountPhotos(host: HTMLElement, options: Options) {
         });
         answer.append(use);
       }
-      if (finding.conclusive && options.onSave) offerSave(finding, options.onSave);
       analyzed = true;
+      if (finding.water && options.onWaterProblem) {
+        const host = element('div');
+        host.className = 'pc-water';
+        answer.append(host);
+        const { heading, detail, steps } = finding;
+        await options.onWaterProblem({ at: Date.now(), heading, detail, ...(steps && { steps }) }, finding.water, host);
+        if (controller.signal.aborted) return;
+      } else if (finding.conclusive && options.onSave) offerSave(finding, options.onSave);
       reveal(fromButton);
     } catch (error) {
       if (!controller.signal.aborted) {
