@@ -235,9 +235,8 @@ export function soilDisagrees(p: Plant, cause: WaterProblem['cause'], nowMs = Da
 /** Move the next soil check: only later for overwatering, only sooner for underwatering. */
 export function adjust(p: Plant, { cause, days }: WaterProblem, weather: WateringEngineWeather | null, at: number): Plant {
   if (days === undefined || soilDisagrees(p, cause, at)) return p;
-  const today = new Date(at);
-  // From the morning of that day, or right away.
-  const until = days ? +new Date(today.getFullYear(), today.getMonth(), today.getDate() + days) : at;
+  // Exact hours, like a soil check, so travel and clock changes can't shift it.
+  const until = at + days * DAY;
   const planned = nextCareAt(p, weather, at);
   if (planned !== null && (cause === 'overwatering' ? until <= planned : until >= planned)) return p;
   return { ...p, adjustment: { cause, at, until } };
@@ -466,7 +465,7 @@ export const switchBack = (id: string, at: number, earlier?: Adjustment) =>
   update(
     id,
     (p) => (p.adjustment?.at === at ? { ...p, adjustment: earlier } : p),
-    (_, plant) => plant,
+    (before, plant) => ({ plant, switched: plant !== before }),
   );
 export const deleteCheck = (id: string, at: number) =>
   update(

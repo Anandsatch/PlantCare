@@ -112,7 +112,7 @@ async function run() {
     await page.getByText('Its name doesn’t.').waitFor();
     await examine(over);
     await page.getByText('Next soil check moved from ' + day(3) + ' to ' + day(6) + ' after signs of overwatering.').waitFor();
-    await page.getByText('This replaces your own schedule until the next watering.').waitFor();
+    await page.getByText('This replaces your own schedule until you check the soil or water.').waitFor();
     assert.ok(sent.includes('name="care"') && sent.includes('"watered_days_ago":[2,4]') && !sent.includes('Fern'));
     assert.equal(await button('Save this result').count(), 0);
     assert.ok((await button('Switch back').boundingBox()).height >= 44);
@@ -143,6 +143,16 @@ async function run() {
     await button('Switch back').click();
     await page.getByText('Switched back.').waitFor();
     assert.equal((await stored()).adjustment, undefined);
+
+    // Not if another tab has saved a newer result meanwhile.
+    await open('/check/fern', plant);
+    await examine(over);
+    await button('Switch back').waitFor();
+    const newer = { cause: 'underwatering', at: Date.now(), until: Date.now() };
+    await stored({ ...(await stored()), adjustment: newer });
+    await button('Switch back').click();
+    await page.getByText('This plant has changed since this check').waitFor();
+    assert.deepEqual((await stored()).adjustment, newer);
 
     // Underwatering asks for a soil check today, and answering it ends the change.
     await open('/check/fern', plant);

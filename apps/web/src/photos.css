@@ -73,6 +73,7 @@
   margin: 0;
 }
 .pc-photo .pc-water button.answer {
+  justify-content: start;
   text-align: left;
 }
 .pc-water button.answer small {

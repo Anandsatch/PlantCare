@@ -35,20 +35,20 @@ const plant: Plant = {
 const over = (days?: number) => ({ cause: 'overwatering' as const, days });
 const under = (days?: number) => ({ cause: 'underwatering' as const, days });
 
-test('overwatering moves the next soil check later, from the morning of that day', () => {
+test('overwatering moves the next soil check later, by whole days', () => {
   const moved = adjust(plant, over(6), null, now);
-  expect(moved.adjustment).toEqual({ cause: 'overwatering', at: now, until: at(6, 16, 0) });
+  expect(moved.adjustment).toEqual({ cause: 'overwatering', at: now, until: at(6, 16) });
   expect({ ...moved, adjustment: undefined }).toEqual({ ...plant, adjustment: undefined });
   // It would have been due on June 12.
   expect(status(plant, null, at(6, 13))).toBe('water');
   expect(status(moved, null, at(6, 13))).toBe('skip');
-  expect(status(moved, null, at(6, 15, 23))).toBe('skip');
-  expect(status(moved, null, at(6, 16, 0))).toBe('check_soil');
+  expect(status(moved, null, at(6, 16, 11))).toBe('skip');
+  expect(status(moved, null, at(6, 16))).toBe('check_soil');
   // It keeps asking until someone answers. It never turns into Water today by itself.
   expect(status(moved, null, at(6, 30))).toBe('check_soil');
-  expect(nextChange(moved, null, now)).toEqual({ at: at(6, 16, 0), state: 'check_soil' });
+  expect(nextChange(moved, null, now)).toEqual({ at: at(6, 16), state: 'check_soil' });
   expect(nextCare(moved, null, now)).toBe('Check the soil Jun 16');
-  expect(dueAt(moved, null, now)).toBe(at(6, 16, 0));
+  expect(dueAt(moved, null, now)).toBe(at(6, 16));
 });
 
 test('underwatering brings the next soil check forward', () => {
@@ -58,7 +58,7 @@ test('underwatering brings the next soil check forward', () => {
   expect(status(today, null, now)).toBe('check_soil');
   const tomorrow = adjust(fresh, under(1), null, now);
   expect(status(tomorrow, null, now)).toBe('skip');
-  expect(status(tomorrow, null, at(6, 11, 0))).toBe('check_soil');
+  expect(status(tomorrow, null, at(6, 11))).toBe('check_soil');
 });
 
 test('a date never moves the wrong way', () => {

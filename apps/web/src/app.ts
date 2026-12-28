@@ -190,7 +190,7 @@ function adjustmentAdvice(p: Plant, { cause, at, until }: Adjustment) {
   const found = 'Signs of ' + cause + ' on ' + dateLabel(new Date(at)) + '. ';
   if (Date.now() >= until) return found + 'Check the soil before you water.';
   const wait = cause === 'overwatering' ? 'Don’t water yet. ' : '';
-  return found + wait + 'Check the soil ' + dayName(until) + '.' + (p.interval ? ' Your own schedule continues after the next watering.' : '');
+  return found + wait + 'Check the soil ' + dayName(until) + '.' + (p.interval ? ' Your own schedule is on hold until you check the soil or water.' : '');
 }
 const soilQuestion =
   '<h2 tabindex="-1">How does the soil feel?</h2>' +
@@ -846,7 +846,7 @@ function detail(initial: Plant) {
   el('switchBack').onclick = async () => {
     const moved = activeAdjustment(p);
     if (!moved) return;
-    await changeSoil(() => switchBack(p.id, moved.at));
+    await changeSoil(async () => (await switchBack(p.id, moved.at)).plant);
     if (verdict.isConnected && !activeAdjustment(p)) verdict.focus({ preventScroll: true });
   };
   soil.onclick = async (event) => {
@@ -1076,19 +1076,26 @@ async function saveProblem(id: string, result: HealthCheck, problem: WaterProble
       'Next soil check moved ' +
         (from === null ? '' : 'from ' + on(from) + ' ') +
         'to ' + on(moved.until) + ' after signs of ' + problem.cause + '.' +
-        (after.interval ? ' This replaces your own schedule until the next watering.' : ''),
+        (after.interval ? ' This replaces your own schedule until you check the soil or water.' : ''),
     ).className = 'moved';
     line(kept.trim());
     action('Switch back', async () => {
       try {
-        await switchBack(id, result.at, before.adjustment);
+        const { switched } = await switchBack(id, result.at, before.adjustment);
         host.replaceChildren();
-        const done = line('Switched back. Your dates are as they were before this check.');
+        const done = line(
+          switched
+            ? 'Switched back. Your dates are as they were before this check.'
+            : 'This plant has changed since this check, so there was nothing to switch back.',
+        );
         done.tabIndex = -1;
         done.focus();
       } catch {
         host.querySelector('.error')?.remove();
-        line('Couldn’t switch back. Try again.').className = 'error';
+        const error = line('');
+        error.className = 'error';
+        error.setAttribute('role', 'alert');
+        error.textContent = 'Couldn’t switch back. Try again.';
       }
     });
   } else if (doubt) {
