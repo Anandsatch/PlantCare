@@ -462,6 +462,14 @@ async function run() {
     await page.locator('#past summary').click();
     await page.waitForFunction(() => document.querySelector('#day').value !== '');
     const previous = await page.locator('#day').inputValue();
+    // iPhone Safari sizes a native date box wider than its space, so it must not look native.
+    assert.equal(await page.locator('#day').evaluate((el) => getComputedStyle(el).appearance), 'none');
+    const dayBox = await page.locator('#day').boundingBox();
+    const saveBox = await page.locator('#saveDay').boundingBox();
+    assert.ok(
+      dayBox.x + dayBox.width <= saveBox.x || dayBox.y + dayBox.height <= saveBox.y,
+      'Save watering overlaps the date box',
+    );
     await page.click('#saveDay');
     await page.getByText(/Watering saved for/).waitFor();
     assert.equal(await page.locator('#history li').count(), 2);
