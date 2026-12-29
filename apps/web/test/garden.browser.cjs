@@ -228,7 +228,7 @@ async function run() {
     await page.reload();
     assert.equal(await page.locator('#history li').count(), 1);
     await take(page, 'detail');
-    // Edit the name and schedule. Cancel, a blank name and a failed save change nothing.
+    // Edit the name and schedule. Cancel and a failed save change nothing.
     const unedited = await saved();
     const openEdit = () => page.getByRole('link', { name: 'Edit Fern & Fig' }).click();
     await openEdit();
@@ -239,9 +239,6 @@ async function run() {
     await page.fill('#name', 'Nobody');
     await page.getByRole('link', { name: 'Cancel' }).click();
     await openEdit();
-    await page.fill('#name', '   ');
-    await page.click('#save');
-    assert.equal(await page.locator('#name').evaluate((field) => field.validationMessage), 'Enter a name for this plant.');
     await page.fill('#name', ' Fig <i> ');
     await page.getByLabel('My own').check();
     assert.equal(await page.locator('#interval').inputValue(), '10');
@@ -277,6 +274,18 @@ async function run() {
     await page.getByRole('link', { name: 'Edit Fig <i>' }).click();
     assert.equal(await page.locator('#interval').inputValue(), '12');
     await page.getByLabel('Automatic').check();
+    await page.fill('#name', 'Fern & Fig');
+    await page.click('#save');
+    await page.getByRole('heading', { name: 'Fern & Fig', exact: true }).waitFor();
+    assert.deepEqual(await saved(), unedited);
+    // Without a name, the plant goes by its species, and the page doesn't say it twice.
+    await openEdit();
+    await page.fill('#name', '   ');
+    await page.click('#save');
+    await page.getByRole('heading', { name: 'Pothos', exact: true }).waitFor();
+    assert.deepEqual(await saved(), { ...unedited, name: 'Pothos' });
+    assert.equal(await page.locator('.detail p.species').textContent(), 'Outdoors');
+    await page.getByRole('link', { name: 'Edit Pothos' }).click();
     await page.fill('#name', 'Fern & Fig');
     await page.click('#save');
     await page.getByRole('heading', { name: 'Fern & Fig', exact: true }).waitFor();

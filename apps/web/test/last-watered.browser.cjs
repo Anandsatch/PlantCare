@@ -112,10 +112,20 @@ async function run() {
     await page.getByText('No watering recorded').waitFor();
 
     await store(true);
-    await form();
+    // The name is optional too. The plant goes by its species, shown once.
+    await form('');
+    assert.equal(await page.locator('#name').getAttribute('placeholder'), 'Pothos');
     await choose('Not sure');
+    await take('unnamed');
     await save.click();
-    assert.deepEqual((await savedOne()).waterings, []);
+    const unnamed = await savedOne();
+    assert.equal(unnamed.name, 'Pothos');
+    assert.deepEqual(unnamed.waterings, []);
+    await page.getByRole('heading', { name: 'Pothos', exact: true }).waitFor();
+    await page.locator('.back').click();
+    await page.locator('.row').getByRole('link', { name: 'Pothos', exact: true }).waitFor();
+    assert.equal(await page.locator('.row .species').count(), 0);
+    await take('unnamed-row');
 
     // Today, with a double tap.
     await store(true);
