@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { analyzePhoto, interpretPhoto, photoSize, preparePhoto } from '../src/photos';
+import { analyzePhoto, interpretPhoto, limitMessage, photoSize, preparePhoto } from '../src/photos';
 
 const success = (data: object) => ({
   ok: true,
@@ -149,6 +149,7 @@ describe('Photo requests', () => {
     const responses: [() => Promise<Response>, RegExp][] = [
       [async () => new Response('hidden', { status: 401 }), /Sign in to check this plant/],
       [async () => new Response('hidden', { status: 429 }), /limit/],
+      [async () => new Response('hidden', { status: 429, headers: { 'Retry-After': '40' } }), /again in 40 seconds/],
       [async () => new Response('hidden', { status: 503 }), /unavailable/],
       [async () => Response.json({ message: 'provider_busy' }, { status: 503 }), /busy/],
       [async () => new Response('hidden', { status: 504 }), /timed out/],
@@ -202,4 +203,12 @@ describe('Photo requests', () => {
     await expect(pending).rejects.toThrow('stopped');
     expect(aborts).toBe(2);
   });
+});
+
+test('a photo limit says when to try again', () => {
+  const evening = new Date(2026, 11, 29, 17, 41);
+  expect(limitMessage(40, evening)).toBe('Too many photo checks at once. Try again in 40 seconds.');
+  expect(limitMessage(4740, evening)).toMatch(/^Photo limit reached for today\. Try again after 7:00\sPM\.$/);
+  // No usable Retry-After.
+  for (const seconds of [0, NaN]) expect(limitMessage(seconds)).toBe('Photo limit reached. Try again later.');
 });
