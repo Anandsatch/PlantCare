@@ -5,6 +5,7 @@
 // don't reference the success-shape generic, so a single helper can serve
 // callers parameterized on different response types.
 
+import { Buffer } from 'node:buffer';
 import type { Context } from 'hono';
 import type { ApiResult } from '@plantcare/api-types';
 import type { HonoEnv } from '../env';
@@ -117,15 +118,11 @@ function isUploadedFile(v: unknown): v is UploadedFile {
   );
 }
 
-// Manual base64 encode (no Buffer in Workers runtime). Chunked to avoid
-// "Maximum call stack size exceeded" on large images via String.fromCharCode(...arr).
+// The built-in encoder keeps CPU time low. Workers Free allows 10 ms per request, and
+// building the string in JavaScript took most of that for a typical photo.
 function toDataUrl(mime: string, bytes: Uint8Array): string {
-  let binary = '';
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
-  }
-  return `data:${mime};base64,${btoa(binary)}`;
+  const base64 = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('base64');
+  return `data:${mime};base64,${base64}`;
 }
 
 // Cheap header sniffs. JPEG: FF D8 FF. PNG: 89 50 4E 47 0D 0A 1A 0A.
