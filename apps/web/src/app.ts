@@ -284,9 +284,9 @@ function home() {
         p.id +
         '">' +
         escaped(p.name) +
-        '</a></h3><span class="species">' +
-        escaped(p.label) +
-        '</span><small></small><small class="next"></small></div><div class="state"></div>';
+        '</a></h3>' +
+        (p.name === p.label ? '' : '<span class="species">' + escaped(p.label) + '</span>') +
+        '<small></small><small class="next"></small></div><div class="state"></div>';
       return [p.id, row];
     }),
   );
@@ -503,7 +503,7 @@ function add(draft?: Draft) {
       ? ''
       : '<p id="install">Add PlantCare to your Home Screen before you save plants. A browser tab can erase your garden, and plants don’t move to the installed app.</p>') +
     '<div id="photos"></div>' +
-    '<form id="create" class="plant-form"><label>Plant name<input id="name" placeholder="e.g. Fernanda" required maxlength="64" autocomplete="off"></label>' +
+    '<form id="create" class="plant-form"><label>Plant name (optional)<input id="name" maxlength="64" autocomplete="off"></label>' +
     '<label>Species<select id="species" required><option value="">Choose a species</option><option value="@photo">Identify from photo</option></select></label><div id="match"></div>' +
     '<fieldset><legend>Where does it grow?</legend><label><input type="radio" name="place" value="inside" checked> Indoors</label>' +
     '<label><input type="radio" name="place" id="outside" value="outside"> Outdoors</label></fieldset>' +
@@ -534,7 +534,7 @@ function add(draft?: Draft) {
   }
   const record = (): Plant => ({
     id: '',
-    name: name.value.trim(),
+    name: name.value.trim() || species.selectedOptions[0].text,
     species: species.value,
     label: species.selectedOptions[0].text,
     indoor: !outside.checked,
@@ -545,6 +545,8 @@ function add(draft?: Draft) {
   renderCare = () => {
     const draft = record();
     const days = baseDays(draft);
+    // Shows the name the plant gets if this stays empty.
+    name.placeholder = draft.species ? draft.label : 'e.g. Fernanda';
     el('area').hidden = !usesWeather(draft);
     el('area').textContent = gardenLabel() ? 'Change garden location' : 'Set garden location';
     el('hint').textContent =
@@ -558,7 +560,6 @@ function add(draft?: Draft) {
   el('area').onclick = openWeather;
   const lastWatered = mountLastWatered(form, kept && readAnswer(kept.watered));
   form.oninput = (event) => {
-    name.setCustomValidity('');
     if (event.target !== species) renderCare();
   };
   renderCare();
@@ -625,11 +626,6 @@ function add(draft?: Draft) {
     e.preventDefault();
     if (saving || preparing || !species.value || species.value === '@photo') return;
     const p = record();
-    if (!p.name) {
-      name.setCustomValidity('Enter a name for this plant.');
-      name.reportValidity();
-      return;
-    }
     const { answer, day } = lastWatered();
     if (answer === 'other' && pastTime(day) === null) {
       el('saveError').textContent = 'Choose a date before today.';
@@ -660,7 +656,7 @@ function edit(p: Plant) {
   app.innerHTML =
     back(path, 'Plant details') +
     '<h1>Edit plant</h1><div id="photos"></div>' +
-    '<form id="edit" class="plant-form"><label>Plant name<input id="name" required maxlength="64" autocomplete="off"></label>' +
+    '<form id="edit" class="plant-form"><label>Plant name (optional)<input id="name" maxlength="64" autocomplete="off"></label>' +
     '<fieldset><legend>Watering schedule</legend><label><input type="radio" name="schedule" id="automatic" checked> Automatic</label>' +
     '<label><input type="radio" name="schedule" id="own"> My own</label></fieldset>' +
     '<label id="days">Days between waterings<input id="interval" type="number" inputmode="numeric" min="1" max="90" step="1" required></label>' +
@@ -681,10 +677,10 @@ function edit(p: Plant) {
   let saving = false;
   let preparing = false;
   name.value = p.name;
+  name.placeholder = p.label;
   own.checked = p.interval !== null;
   interval.value = String(p.interval ?? base ?? '');
   form.oninput = () => {
-    name.setCustomValidity('');
     el('days').hidden = interval.disabled = !own.checked;
     el('hint').textContent = own.checked
       ? (usesWeather(automatic) ? 'Rain and heat won’t change it. ' : '') +
@@ -709,16 +705,11 @@ function edit(p: Plant) {
   form.onsubmit = async (e) => {
     e.preventDefault();
     if (saving || preparing) return;
-    if (!name.value.trim()) {
-      name.setCustomValidity('Enter a name for this plant.');
-      name.reportValidity();
-      return;
-    }
     saving = save.disabled = true;
     el('saveError').textContent = '';
     try {
       await editPlant(p.id, {
-        name: name.value.trim(),
+        name: name.value.trim() || p.label,
         interval: own.checked ? interval.valueAsNumber : null,
         photo: changedPhoto && (await changedPhoto.arrayBuffer()),
       });
@@ -745,8 +736,7 @@ function detail(initial: Plant) {
     '" aria-label="Edit ' +
     escaped(p.name) +
     '">Edit</a></div><p class="species">' +
-    escaped(p.label) +
-    ' · ' +
+    (p.name === p.label ? '' : escaped(p.label) + ' · ') +
     (p.indoor ? 'Indoors' : 'Outdoors') +
     '</p>' +
     '<div id="verdict" tabindex="-1"></div><div id="soil" class="soil" hidden></div><p id="next"></p><p id="advice" role="status"></p>' +
