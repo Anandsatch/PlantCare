@@ -359,6 +359,11 @@ export const savePlant = (plant: Plant) =>
   transaction<void>('readwrite', (store) => {
     store.add(plant);
   });
+/** Does nothing if the plant is already gone. */
+export const deletePlant = (id: string) =>
+  transaction<void>('readwrite', (store) => {
+    store.delete(id);
+  });
 /** Save all of these plants, or none. A plant already in the garden is left alone unless `replace` is set. */
 export const restorePlants = (incoming: Plant[], replace: boolean) =>
   transaction<{ added: number; replaced: number; kept: number }>('readwrite', (store, done) => {
