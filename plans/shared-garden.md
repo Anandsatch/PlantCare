@@ -1,6 +1,6 @@
 # Shared garden
 
-Status: IN PROGRESS. Approved 2026-12-31. Steps 1 and 2 are built. The app doesn't use the storage yet.
+Status: IN PROGRESS. Approved 2026-12-31. Steps 1 to 3 are built. The app doesn't use the storage yet.
 
 ## Why
 
@@ -85,9 +85,13 @@ If the server has a newer version, compare both sides with the last shared versi
 
 Two waterings less than a minute apart become one, keeping the earlier. Two entries for a past day become one if the day matches, because each stores noon in its own time zone. A request sends the plant's whole state, not a step to repeat, so sending it again after a lost reply has no further effect.
 
+**Lost replies.** The server may have saved a change even though the device never heard back. If the owner then undoes it, the server's copy looks like news from the other device, and the change would return. So `plantcare-sync` also keeps each version sent since the last shared one, until the server confirms. When it still can't tell an undo on the other device from a message that never arrived, it keeps the entry. An undo may then have to be repeated, but no history is lost.
+
+**Order of saving.** Save the combined plant on the device first, then the server's version as the last shared one, then send. The other way round, an app that stops in between would treat the other device's new entries as removed here. One small gap remains: if the app stops between the two saves and the owner then undoes an entry that just arrived, that entry comes back once. Nothing is lost.
+
 **First connection.** There is no last shared version, so keep everything from both sides. If the same plant exists in both, for example from a backup file, combine its history and keep the server's name and photo. The same real plant added by hand in both places has two IDs and will appear twice. The app cannot safely guess, so the owner removes one. The app has no way to remove a plant today, so that comes first.
 
-A plant the server lists as removed stays removed, even if a device still has an old copy. The server keeps its last data for 30 days, and the device adds anything only it had by saving the plant and then removing it again, so it can be brought back.
+A plant the server lists as removed stays removed, even if a device still has an old copy. The server keeps its last data for 30 days, and the device adds anything only it had by saving the plant and then removing it again, so it can be brought back. A device that already knew about the removal is different: a plant put back there, for example from a backup file, returns to the shared garden.
 
 **Writes during an update.** Read the plant again in the same transaction that saves the combined version. If it changed meanwhile, combine again. Only one tab updates at a time, using a Web Lock.
 
