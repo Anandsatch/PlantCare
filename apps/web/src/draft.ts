@@ -7,6 +7,8 @@ export type Draft = {
   page: string;
   photo: ArrayBuffer | null;
   plant?: {
+    /** The id it is saved under. Two copies of one entry share it, so they can't become two plants. */
+    id: string;
     name: string;
     species: string;
     label: string;

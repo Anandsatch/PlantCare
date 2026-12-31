@@ -436,6 +436,74 @@ const checks = {
     }
     assert.equal((await store(page)).length, 1);
   },
+  async 'an unfinished plant keeps the newest of two edited forms'({ page, context }) {
+    await go(page, '#/add', '#create');
+    await page.fill('#name', 'Older');
+    await page.clock.runFor(500);
+    await page.waitForTimeout(200);
+    const other = await context.newPage();
+    await other.goto(base.href + '#/add');
+    await text(other, 'We kept what you entered last time.');
+    await other.fill('#name', 'Newer');
+    await other.clock.runFor(500);
+    await other.waitForTimeout(200);
+    await go(page, '#/', '.welcome');
+    await page.waitForTimeout(200);
+    await go(page, '#/add', '#create');
+    assert.equal(await page.inputValue('#name'), 'Newer');
+  },
+  async 'an unfinished plant saved elsewhere while signing in stays one'({ page, context }) {
+    await page.evaluate(() =>
+      localStorage.setItem('plantcare.garden-location.v1', JSON.stringify({ lat: 40, lon: -74, label: 'Home' })));
+    await reply(page, 'weather', 401, { ok: false });
+    await page.reload();
+    await go(page, '#/add', '#create');
+    await page.fill('#name', 'Single');
+    await page.selectOption('#species', 'pothos');
+    await page.clock.runFor(500);
+    await page.waitForTimeout(200);
+    const other = await context.newPage();
+    await other.goto(base.href);
+    await other.locator('.welcome').waitFor();
+    await go(other, '#/add', '#create');
+    // The first tab waits on the sign-in page while the other one saves.
+    let release;
+    const held = new Promise((resolve) => (release = resolve));
+    await context.route('**/signin', async (route) => {
+      await held;
+      await route.fallback();
+    });
+    await page.locator('#weather').click();
+    await page.locator('#settings').getByRole('link', { name: 'Sign in' }).click({ noWaitAfter: true });
+    await page.waitForTimeout(300);
+    await other.locator('#save').click();
+    await other.getByRole('heading', { name: 'Single' }).waitFor();
+    release();
+    await text(page, 'Welcome back. We kept what you entered.');
+    await page.locator('#save').click();
+    await page.getByRole('heading', { name: 'Single' }).waitFor();
+    assert.equal((await store(page)).length, 1);
+  },
+  async 'an unfinished plant opened again at once has its photo'({ page }) {
+    await go(page, '#/add', '#create');
+    await page.evaluate(() => {
+      const read = Blob.prototype.arrayBuffer;
+      Blob.prototype.arrayBuffer = async function () {
+        await new Promise((resolve) => (window.release = resolve));
+        return read.call(this);
+      };
+    });
+    await page.getByLabel('Photo library').setInputFiles(await picture(page));
+    await page.getByRole('button', { name: 'Replace' }).waitFor();
+    await go(page, '#/', '.welcome');
+    await page.evaluate(() => {
+      location.hash = '#/add';
+      setTimeout(() => window.release(), 0);
+    });
+    await page.clock.runFor(10);
+    await page.locator('#create').waitFor();
+    assert.ok(await page.locator('.pc-photo img').isVisible());
+  },
   async 'an unfinished plant keeps a photo still being read, and the day that was meant'({ page }) {
     await go(page, '#/add', '#create');
     await page.getByLabel('Today').check();
@@ -473,6 +541,17 @@ const checks = {
     await go(page, '#/add', '#create');
     await text(page, /couldn’t store it on this device/);
     assert.equal(await page.inputValue('#name'), 'Half');
+    // Also when storage only gives up after the page has opened again.
+    await page.evaluate(() => {
+      const open = indexedDB.open;
+      indexedDB.open = (name, version) => (name === 'plantcare-draft' ? {} : open(name, version));
+    });
+    await page.fill('#name', 'Half again');
+    await go(page, '#/', '.welcome');
+    await go(page, '#/add', '#create');
+    await page.clock.runFor(3500);
+    await text(page, /couldn’t store it on this device/);
+    assert.equal(await page.inputValue('#name'), 'Half again');
   },
   async 'place search messages are visible on a small screen'({ page }) {
     for (const size of [{ width: 320, height: 568 }, { width: 844, height: 390 }]) {

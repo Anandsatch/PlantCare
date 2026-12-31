@@ -152,11 +152,21 @@ function keepUnfinished(draft: Draft) {
   storing = storing.then(async () => {
     if (unfinished !== draft) return;
     const stored = await saveDraft(draft, 'unfinished').then(() => true, () => false);
-    if (unfinished === draft) unstored = stored ? false : 'failed';
+    if (unfinished !== draft) return;
+    unstored = stored ? false : 'failed';
+    // Add a plant may have opened again meanwhile.
+    const line = document.getElementById('kept');
+    if (line && (!stored || line.textContent === notStored)) line.textContent = stored ? keptText : notStored;
   });
 }
+const keptText = 'We kept what you entered last time.';
+const notStored =
+  'We kept what you entered, but couldn’t store it on this device. Save the plant before you close PlantCare.';
+/** The photo of a form that was left, while it is still being read. */
+let photoReading: Promise<void> | undefined;
 /** Another tab may have a newer copy, or have finished it. */
 async function latestUnfinished() {
+  await photoReading;
   if (!unstored) unfinished = await readDraft('unfinished', 1000).catch(() => unfinished);
   if (unfinished && isFinished(unfinished.id, 'unfinished')) dropUnfinished(unfinished.id);
 }
@@ -655,8 +665,8 @@ function add(draft?: Draft, returned = false) {
         (returned
           ? 'Welcome back. We kept what you entered.'
           : unstored === 'failed'
-            ? 'We kept what you entered, but couldn’t store it on this device. Save the plant before you close PlantCare.'
-            : 'We kept what you entered last time.') +
+            ? notStored
+            : keptText) +
         '</p><button type="button" class="plain" id="startOver">Start over</button>'
       : '') +
     (installed()
@@ -680,8 +690,9 @@ function add(draft?: Draft, returned = false) {
   // Ready before leaving, when there is no time to wait for them.
   let photoBytes = draft?.photo ?? null;
   // Also the plant's id, so saving it in two tabs still makes one plant.
-  const unfinishedId = (returned ? unfinished?.id : draft?.id) ?? crypto.randomUUID();
+  const unfinishedId = draft?.plant?.id ?? crypto.randomUUID();
   let over = false;
+  /** Something changed since it was last kept. */
   let touched = false;
   let lastKept: Draft | undefined;
   // The day they meant when they answered. Today is another day after midnight.
@@ -736,6 +747,7 @@ function add(draft?: Draft, returned = false) {
   const entered = () => {
     const { species: slug, label, indoor } = record();
     return {
+      id: unfinishedId,
       name: name.value,
       species: slug,
       label,
@@ -751,8 +763,9 @@ function add(draft?: Draft, returned = false) {
     );
   const keepNow = () => {
     clearTimeout(timer);
-    // An untouched form must not replace what another tab entered since.
+    // Without a change here, another tab may hold something newer.
     if (over || !touched) return;
+    touched = false;
     const plant = entered();
     if (plant.name.trim() || plant.species || plant.outdoors || plant.watered.answer || selectedPhoto)
       keepUnfinished((lastKept = { id: unfinishedId, page: '/add', photo: photoBytes, plant }));
@@ -801,13 +814,14 @@ function add(draft?: Draft, returned = false) {
     onPhoto: (blob) => {
       selectedPhoto = blob;
       photoBytes = null;
-      void blob?.arrayBuffer().then((bytes) => {
+      const reading = blob?.arrayBuffer().then((bytes) => {
         if (selectedPhoto !== blob) return;
         photoBytes = bytes;
         if (!over) keepSoon();
         // They left before the photo was ready.
         else if (lastKept && unfinished === lastKept) keepUnfinished((lastKept = { ...lastKept, photo: bytes }));
       });
+      photoReading = reading?.catch(() => {});
       keepSoon();
       if (autoFilled) {
         species.value = selection = '';
