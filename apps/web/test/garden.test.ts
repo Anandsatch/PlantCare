@@ -7,6 +7,7 @@ import {
   byUrgency,
   daysLate,
   dueAt,
+  lastWatering,
   pastTime,
   record,
   recordPast,
@@ -311,4 +312,29 @@ test('a personal interval replaces the schedule at once and can be taken back', 
   const now = +new Date(2026, 5, 6, 9);
   expect(daysLate(own, null, now)).toBe(1);
   expect(status(applyEdit(own, { name: 'Alba', interval: null }), null, now)).toBe('check_soil');
+});
+
+test('a watering dated ahead does not outrank one that has happened', () => {
+  const at = +new Date(2026, 11, 31, 12);
+  const p = { ...plant, interval: 7, waterings: [at, at + 3 * day] };
+  expect(lastWatering(p, at + 1000)).toBe(at);
+  expect(dueAt(p, null, at + 1000)).toBe(at + 7 * day);
+  // It is better than nothing when it is the only one.
+  expect(lastWatering({ ...p, waterings: [at + 3 * day] }, at)).toBe(at + 3 * day);
+});
+test('an edit keeps what it leaves out', () => {
+  const p = { ...plant, interval: 21 };
+  expect(applyEdit(p, { name: 'New' })).toEqual({ ...p, name: 'New' });
+  expect(applyEdit(p, { interval: null })).toEqual({ ...p, interval: null });
+});
+test('a mistyped year is refused', () => {
+  expect(pastTime('0206-12-01')).toBeNull();
+  expect(pastTime('1999-12-31')).toBeNull();
+  expect(pastTime('2000-01-01')).not.toBeNull();
+});
+test('a plant watered every day rests until tomorrow', () => {
+  const at = +new Date(2026, 11, 16, 7);
+  const p = { ...plant, interval: 1, waterings: [at] };
+  expect(status(p, null, +new Date(2026, 11, 16, 23, 59))).toBe('skip');
+  expect(status(p, null, +new Date(2026, 11, 17, 0, 1))).toBe('water');
 });

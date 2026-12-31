@@ -81,7 +81,7 @@ async function run() {
       [long]: 'Check the soil Dec 28',
       Basil: 'Check the soil tomorrow',
       Olive: 'Check the soil around Dec 28',
-      Mint: 'Check the soil later today',
+      Mint: 'Water due tomorrow',
       Fig: 'Check the soil Dec 26',
       Aloe: 'Check the soil Jan 3',
       Alba: 'Water due Dec 28',
@@ -108,7 +108,7 @@ async function run() {
     for (const [id, text] of [
       ['set', 'Check the soil Dec 28.'],
       ['outside', 'Check the soil around Dec 28.'],
-      ['short', 'Check the soil later today.'],
+      ['short', 'Water due tomorrow.'],
       ['check', 'Water due Dec 28.'],
       // The advice already gives these dates, or there is none to give.
       ['damp', ''],

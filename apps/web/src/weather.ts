@@ -1,3 +1,4 @@
+import { signInLink } from './photos';
 import {
   HEAT_THRESHOLD_C,
   PRECIPITATION_THRESHOLD_MM,
@@ -302,7 +303,13 @@ function locateOnce(): Promise<Garden> {
   });
 }
 
-export function mountWeather(host: HTMLElement, onChange: () => void, onSkip?: () => void): () => void {
+export function mountWeather(
+  host: HTMLElement,
+  onChange: () => void,
+  onSkip?: () => void,
+  /** Keeps what was entered on the page behind the dialog, because signing in reloads the app. */
+  onSignIn?: (stillHere: () => boolean) => Promise<boolean>,
+): () => void {
   const panel = document.createElement('div');
   panel.className = 'garden-weather';
   host.replaceChildren(panel);
@@ -314,6 +321,7 @@ export function mountWeather(host: HTMLElement, onChange: () => void, onSkip?: (
   function render(message = '') {
     if (disposed) return;
     const garden = saved();
+    const focused = panel.contains(document.activeElement);
     panel.innerHTML = `
       <p>Rain and heat can change outdoor watering. Indoor plants and fixed schedules stay the same.</p>
       <div class="gw-info" aria-live="polite">
@@ -350,13 +358,11 @@ export function mountWeather(host: HTMLElement, onChange: () => void, onSkip?: (
       note.textContent = weatherNote();
       if (!getWeather() && !pending && navigator.onLine !== false) {
         if (needsSignIn()) {
-          const link = document.createElement('a');
-          link.href = '/signin';
-          link.className = 'plain';
-          link.textContent = 'Sign in';
+          const link = signInLink(onSignIn, status);
+          link.className = 'primary';
           actions.append(link);
         }
-        button('Retry forecast', () => update(true), true);
+        button('Retry forecast', () => update(true), !needsSignIn());
       }
       button('Change location', () => {
         editing = true;
@@ -415,7 +421,8 @@ export function mountWeather(host: HTMLElement, onChange: () => void, onSkip?: (
       choices.setAttribute('role', 'group');
       choices.setAttribute('aria-label', 'Which one?');
       choices.hidden = true;
-      actions.append(form, choices);
+      // Beside the search, or a small screen hides it below the buttons.
+      actions.append(form, status, choices);
       const skip = button(garden ? 'Keep saved area' : 'Skip for now', () => {
         lookup?.abort();
         lookup = undefined;
@@ -446,6 +453,12 @@ export function mountWeather(host: HTMLElement, onChange: () => void, onSkip?: (
       };
     }
 
+    // The control that was used is gone. Keep a keyboard or screen reader inside the dialog.
+    if (focused) {
+      title.tabIndex = -1;
+      title.focus();
+    }
+
     function choose(area: Garden) {
       candidate = area;
       render();
@@ -459,15 +472,19 @@ export function mountWeather(host: HTMLElement, onChange: () => void, onSkip?: (
       lookup?.abort();
       const controller = (lookup = new AbortController());
       showChoices([]);
-      status.textContent = 'Finding your garden area…';
+      const say = (text: string) => {
+        status.textContent = text;
+        status.scrollIntoView({ block: 'nearest' });
+      };
+      say('Finding your garden area…');
       try {
         const areas = await find(controller);
         if (controller.signal.aborted) return;
         if (areas.length === 1) return choose(areas[0]!);
-        status.textContent = areas.length ? '' : (messages.none ?? messages.failed);
+        say(areas.length ? '' : (messages.none ?? messages.failed));
         showChoices(areas);
       } catch {
-        if (!controller.signal.aborted) status.textContent = messages.failed;
+        if (!controller.signal.aborted) say(messages.failed);
       }
     }
   }

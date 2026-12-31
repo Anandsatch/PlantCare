@@ -34,8 +34,10 @@ node apps/web/test/health-history.browser.cjs
 node apps/web/test/adjustment.browser.cjs
 node apps/web/test/backup.browser.cjs
 node apps/web/test/sign-in.browser.cjs
+node apps/web/test/page-sweep.browser.cjs
 ENGINE=webkit node apps/web/test/garden.browser.cjs
 ENGINE=webkit node apps/web/test/photos.browser.cjs
+ENGINE=webkit node apps/web/test/page-sweep.browser.cjs
 ```
 
 These use disposable browser contexts. The garden test covers the real service worker, IndexedDB writes, history and offline reopening. For WebKit it stops a loopback proxy and simulates the browser's online indicator. The photo test covers automatic identification on camera and library selection, retries and manual corrections. It uses a synthetic image, removes a metadata marker and checks the saved bytes after reopening. Photo responses, place search and forecast data are controlled fixtures. The browser checks cannot verify the icon, permission prompts or persistence on a physical iPhone. Keep the deployment steps separate from the local tests.

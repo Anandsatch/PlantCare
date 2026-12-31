@@ -1,5 +1,5 @@
 import { MAX_PHOTO, must, readPlant, record } from '@plantcare/api-types/plant';
-import { localDay, readGarden, restorePlants, type Plant } from './garden';
+import { localDay, onOtherTab, readGarden, restorePlants, type Plant } from './garden';
 
 const FORMAT = 'plantcare-backup';
 const VERSION = 1;
@@ -257,6 +257,8 @@ export function mountBackup(host: HTMLElement, installed: boolean) {
           ? count(result.kept) + ' already in your garden stayed as ' + (result.kept === 1 ? 'it was.' : 'they were.')
           : '';
         find('h3').focus();
+        // It was about a file without these plants.
+        saveStatus.textContent = '';
         void prepare();
       } catch {
         if (!host.isConnected) return;
@@ -276,10 +278,12 @@ export function mountBackup(host: HTMLElement, installed: boolean) {
     if (!document.hidden && !sharing) void prepare();
   };
   document.addEventListener('visibilitychange', reopened);
+  const ignoreOthers = onOtherTab(reopened);
   void prepare();
   return () => {
     preparing++;
     reading++;
     document.removeEventListener('visibilitychange', reopened);
+    ignoreOthers();
   };
 }

@@ -93,10 +93,17 @@ export function answerSoil(p: Plant, feel: SoilFeel, at: number): Plant {
   return { ...p, soilCheck: recheck === undefined ? { feel, at } : { feel, at, recheck } };
 }
 
+// Two devices rarely agree to the second. Further ahead than this, the clock was wrong.
+const CLOCK_SLACK = 3_600_000;
+/** The watering that counts now. One dated ahead, from when the phone clock was wrong, counts only if it is all there is. */
+export function lastWatering(p: Plant, nowMs = Date.now()) {
+  return p.waterings.filter((t) => t <= nowMs + CLOCK_SLACK).at(-1) ?? p.waterings.at(-1);
+}
+
 /** When the watering schedule runs out. Null without a schedule or a watering to count from. */
-function scheduledAt(p: Plant, weather: WateringEngineWeather | null) {
+function scheduledAt(p: Plant, weather: WateringEngineWeather | null, nowMs: number) {
   const base = p.interval ?? baseDays(p);
-  const last = p.waterings.at(-1);
+  const last = lastWatering(p, nowMs);
   if (base == null || last == null) return null;
   // The same interval the engine uses, so the two never disagree.
   return last + (weather && usesWeather(p) ? applyWeatherModifier(base, weather) : base) * DAY;
@@ -115,13 +122,15 @@ export function status(p: Plant, weather: WateringEngineWeather | null, nowMs = 
     if (check.until === null) return 'water';
     return nowMs < check.until ? 'skip' : 'check_soil';
   }
-  const last = p.waterings.at(-1);
-  const scheduled = scheduledAt(p, weather);
+  const last = lastWatering(p, nowMs);
+  const scheduled = scheduledAt(p, weather, nowMs);
   if (last != null && scheduled === null && nowMs < last + restDays(p) * DAY) return 'skip';
   // The engine counts exact hours. Someone who looks in the morning needs to know about the whole day.
   if (last != null && scheduled !== null) {
     const today = dateNumber(nowMs);
     if (dateNumber(scheduled) === today && dateNumber(last) < today) return 'water';
+    // A plant watered every day has had its water for today. Halfway through the day is too soon to ask again.
+    if (scheduled - last <= DAY && dateNumber(last) === today && nowMs < scheduled) return 'skip';
   }
   return computeWateringStatus({
     plant: {
@@ -141,9 +150,9 @@ export function dueAt(p: Plant, weather: WateringEngineWeather | null, nowMs = D
   if (moved) return moved.until;
   const check = activeSoilCheck(p, nowMs);
   if (check?.until != null) return check.until;
-  const scheduled = scheduledAt(p, weather);
+  const scheduled = scheduledAt(p, weather, nowMs);
   if (!check) {
-    const last = p.waterings.at(-1);
+    const last = lastWatering(p, nowMs);
     return scheduled ?? (last == null ? null : last + restDays(p) * DAY);
   }
   // Dry soil can call for water before the schedule does, but never makes a late plant look on time.
@@ -159,17 +168,22 @@ export function dueAt(p: Plant, weather: WateringEngineWeather | null, nowMs = D
 export function nextChange(p: Plant, weather: WateringEngineWeather | null, nowMs = Date.now()) {
   const moved = activeAdjustment(p, nowMs);
   if (moved) return nowMs < moved.until ? { at: moved.until, state: 'check_soil' as const } : null;
-  const last = p.waterings.at(-1);
-  const scheduled = scheduledAt(p, weather);
   // Every moment at which status() can change. A check dated in the future starts counting then.
   const check = p.soilCheck && activeSoilCheck(p, Math.max(nowMs, p.soilCheck.at));
   const times = [p.soilCheck?.at, check?.until];
-  if (last != null && scheduled === null) times.push(last + restDays(p) * DAY);
-  else if (last != null && scheduled !== null) {
-    const due = new Date(scheduled);
-    const dueDayStarts = +new Date(due.getFullYear(), due.getMonth(), due.getDate());
-    // Half the interval, the start of the due date and the end of the interval.
-    times.push((last + scheduled) / 2, dueDayStarts, scheduled);
+  // A watering dated ahead takes over when its time comes.
+  const ahead = p.waterings.filter((t) => t > nowMs + CLOCK_SLACK).map((t) => t - CLOCK_SLACK);
+  times.push(...ahead);
+  for (const from of [nowMs, ...ahead]) {
+    const last = lastWatering(p, from);
+    const scheduled = scheduledAt(p, weather, from);
+    if (last != null && scheduled === null) times.push(last + restDays(p) * DAY);
+    else if (last != null && scheduled !== null) {
+      const due = new Date(scheduled);
+      const dueDayStarts = +new Date(due.getFullYear(), due.getMonth(), due.getDate());
+      // Half the interval, the start of the due date and the end of the interval.
+      times.push((last + scheduled) / 2, dueDayStarts, scheduled);
+    }
   }
   const current = status(p, weather, nowMs);
   for (const at of times.filter((t): t is number => t != null && t > nowMs).sort((a, b) => a - b)) {
@@ -217,7 +231,9 @@ export function adjust(p: Plant, { cause, days }: WaterProblem, weather: Waterin
   // Exact hours, like a soil check, so travel and clock changes can't shift it.
   const until = at + days * DAY;
   const planned = nextCareAt(p, weather, at);
-  if (planned !== null && (cause === 'overwatering' ? until <= planned : until >= planned)) return p;
+  // The app shows days, so a move within the same day is no move.
+  const moved = planned === null ? 0 : dateNumber(until) - dateNumber(planned);
+  if (planned !== null && (cause === 'overwatering' ? moved <= 0 : moved >= 0)) return p;
   return { ...p, adjustment: { cause, at, until } };
 }
 
@@ -271,20 +287,49 @@ function open(): Promise<IDBDatabase> {
   });
 }
 
+/** The plant was removed, perhaps in another tab. Trying again can't help. */
+export class PlantGone extends Error {}
+
+let tabs: BroadcastChannel | undefined;
+const channel = () => (tabs ??= new BroadcastChannel('plantcare-garden'));
+/** Runs when another tab changes the garden. */
+export const onOtherTab = (listen: () => void) => {
+  channel().addEventListener('message', listen);
+  return () => channel().removeEventListener('message', listen);
+};
+
+let writes = 0;
+/** Goes up with every change saved in this tab, so a read that started before one can be told apart. */
+export const writeCount = () => writes;
+
 async function transaction<T>(
   mode: IDBTransactionMode,
-  task: (store: IDBObjectStore, result: (value: T) => void) => void,
+  task: (store: IDBObjectStore, result: (value: T) => void, gone: () => void) => void,
 ): Promise<T> {
   const db = await open();
   try {
     return await new Promise<T>((resolve, reject) => {
       const tx = db.transaction('plants', mode);
       let value: T;
-      tx.oncomplete = () => resolve(value);
-      tx.onabort = () => reject(tx.error || new Error('Garden write aborted'));
-      task(tx.objectStore('plants'), (data) => {
-        value = data;
-      });
+      let missing = false;
+      tx.oncomplete = () => {
+        if (mode === 'readwrite') {
+          writes++;
+          channel().postMessage(null);
+        }
+        resolve(value);
+      };
+      tx.onabort = () => reject(missing ? new PlantGone() : tx.error || new Error('Garden write aborted'));
+      task(
+        tx.objectStore('plants'),
+        (data) => {
+          value = data;
+        },
+        () => {
+          missing = true;
+          tx.abort();
+        },
+      );
     });
   } finally {
     db.close();
@@ -299,8 +344,10 @@ export function localDay(date: Date) {
 }
 
 // Local noon avoids UTC date shifts. Keep the date for display without inventing a time.
+export const EARLIEST_DAY = '2000-01-01';
 export function pastTime(day: string, today = new Date()) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day >= localDay(today)) return null;
+  // An earlier year is a slip, such as 0206 for 2026.
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day < EARLIEST_DAY || day >= localDay(today)) return null;
   const date = new Date(day + 'T12:00:00');
   return localDay(date) === day ? date.getTime() : null;
 }
@@ -358,9 +405,9 @@ export const restorePlants = (incoming: Plant[], replace: boolean) =>
       };
     }
   });
-/** Leave `photo` out to keep the current one. Null removes it. */
-export type Edit = Pick<Plant, 'name' | 'interval'> & Partial<Pick<Plant, 'photo'>>;
-export function applyEdit(p: Plant, { name, interval, photo = p.photo }: Edit): Plant {
+/** Leave a field out to keep what is saved, which another tab may have changed. A null photo removes it. */
+export type Edit = Partial<Pick<Plant, 'name' | 'interval' | 'photo'>>;
+export function applyEdit(p: Plant, { name = p.name, interval = p.interval, photo = p.photo }: Edit): Plant {
   // A new schedule is the owner's latest word.
   return { ...p, name, interval, photo, ...(interval !== p.interval && p.adjustment && { adjustment: undefined }) };
 }
@@ -390,13 +437,10 @@ export function removeCheck(p: Plant, at: number): Plant {
 }
 // Read and write in one transaction, so a second tab cannot undo a change.
 const update = <T>(id: string, change: (p: Plant) => Plant, result: (before: Plant, after: Plant) => T) =>
-  transaction<T>('readwrite', (store, done) => {
+  transaction<T>('readwrite', (store, done, gone) => {
     const req = store.get(id);
     req.onsuccess = () => {
-      if (!req.result) {
-        store.transaction.abort();
-        return;
-      }
+      if (!req.result) return gone();
       const updated = change(req.result);
       if (updated !== req.result) store.put(updated);
       done(result(req.result, updated));
@@ -424,7 +468,8 @@ export const saveSoilAnswer = (id: string, feel: SoilFeel) =>
   update(
     id,
     (p) => answerSoil(p, feel, Date.now()),
-    (_, plant) => plant,
+    // What it replaced, which another tab may have saved.
+    (before, plant) => ({ plant, replaced: before.soilCheck }),
   );
 export const saveCheck = (id: string, check: HealthCheck) =>
   update(
@@ -457,25 +502,26 @@ export const deleteCheck = (id: string, at: number) =>
     (p) => removeCheck(p, at),
     (_, plant) => plant,
   );
-/** Put back an earlier check exactly as it was. */
-export const restoreSoilCheck = (id: string, soilCheck: Plant['soilCheck']) =>
+/** Take back the check made at `undone` and put back the earlier one. A check made since then stays. */
+export const restoreSoilCheck = (id: string, undone: number, soilCheck: Plant['soilCheck']) =>
   update(
     id,
-    (p) => ({ ...p, soilCheck }),
+    (p) => (p.soilCheck?.at === undone ? { ...p, soilCheck } : p),
     (_, plant) => plant,
   );
 
 export type Change = { before: Plant; after: Plant };
-/** Change several plants in one transaction, so either all of them are saved or none. */
+/** Change several plants in one transaction, so either all of them are saved or none. Skips removed plants. */
 const updateAll = (ids: string[], change: (p: Plant) => Plant) =>
-  transaction<Change[]>('readwrite', (store, done) => {
+  transaction<Change[]>('readwrite', (store, done, gone) => {
     const changes: Change[] = [];
+    let missing = 0;
     done(changes);
     for (const id of ids) {
       const req = store.get(id);
       req.onsuccess = () => {
         if (!req.result) {
-          store.transaction.abort();
+          if (++missing === ids.length) gone();
           return;
         }
         const after = change(req.result);

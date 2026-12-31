@@ -30,6 +30,7 @@ export const MAX_PHOTO = 3 * 1024 * 1024;
 const MAX_PIXELS = 2048;
 const MAX_WATERINGS = 50_000;
 const MAX_CHECKS = 10_000;
+const MAX_LABEL = 100;
 
 /** Throws when a value isn't one the app could have saved. */
 export function must(valid: boolean): asserts valid {
@@ -84,15 +85,16 @@ const fields: { [K in keyof Required<Plant>]: (value: unknown) => Plant[K] } = {
   },
   name(value) {
     // Browsers differ on whether the name field's limit counts an emoji as one character.
+    // A plant left without a name takes its species label, which can be longer than the field allows.
     const name = text(value, 2000);
-    must(name.length <= 64 || [...new Intl.Segmenter().segment(name)].length <= 64);
+    must(name.length <= MAX_LABEL || [...new Intl.Segmenter().segment(name)].length <= 64);
     return name;
   },
   species(value) {
     must(typeof value === 'string' && /^[a-z0-9][a-z0-9_]{0,79}$/.test(value));
     return value;
   },
-  label: (value) => text(value, 100),
+  label: (value) => text(value, MAX_LABEL),
   indoor(value) {
     must(typeof value === 'boolean');
     return value;

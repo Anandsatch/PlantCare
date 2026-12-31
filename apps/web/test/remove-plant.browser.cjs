@@ -149,11 +149,9 @@ async function run() {
       await tab.getByText('1 watering goes too.').waitFor();
     }
     await settle();
-    for (const tab of [other, page]) {
-      await tab.bringToFront();
-      await tab.locator('#remove [data-act="remove"]').click();
-      await tab.locator('#undo').getByText('<b>Fig</b> & friends was removed.').waitFor();
-    }
+    await other.locator('#remove [data-act="remove"]').click();
+    await other.locator('#undo').getByText('<b>Fig</b> & friends was removed.').waitFor();
+    await page.locator('#undo').getByText('<b>Fig</b> & friends is no longer in your garden.').waitFor();
     await other.close();
     assert.deepEqual(await saved(), [1]);
 

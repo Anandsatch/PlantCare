@@ -79,7 +79,8 @@
 .pc-water button.answer small {
   font-weight: 400;
 }
-.pc-finding:focus {
+.pc-finding:focus,
+.pc-water p:focus {
   outline: none;
 }
 .pc-finding:empty {
