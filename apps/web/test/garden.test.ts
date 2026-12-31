@@ -17,6 +17,7 @@ import {
   type Plant,
   type SoilFeel,
 } from '../src/garden';
+import { startZone, useZone } from './zone';
 
 const plant: Plant = {
   id: 'a',
@@ -282,8 +283,7 @@ test('waiting as advised after damp or wet soil does not count as late', () => {
   expect(daysLate(answerSoil(p, 'dry', on(14)), null, on(14))).toBe(3);
 });
 test('a 25-hour day does not ask for water again on the day of a watering', () => {
-  const zone = process.env.TZ;
-  process.env.TZ = 'America/New_York';
+  useZone('America/New_York');
   try {
     // One day after 12:10 am on November 1 is 11:10 pm the same date.
     const t = Date.parse('2026-11-01T00:10:00-04:00');
@@ -292,8 +292,7 @@ test('a 25-hour day does not ask for water again on the day of a watering', () =
     expect(status(p, null, t + 60_000)).toBe('skip');
     expect(status(p, null, t + day)).toBe('water');
   } finally {
-    if (zone === undefined) delete process.env.TZ;
-    else process.env.TZ = zone;
+    useZone(startZone);
   }
 });
 test('an edit changes only the name, photo and interval', () => {
