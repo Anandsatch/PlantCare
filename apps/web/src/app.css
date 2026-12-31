@@ -629,6 +629,9 @@ input[type='radio'] {
 }
 #day,
 #lastDay {
+  /* iPhone Safari adds the padding on top of the width of a native date box. */
+  -webkit-appearance: none;
+  appearance: none;
   min-height: 46px;
   min-width: 0;
 }

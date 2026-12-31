@@ -166,6 +166,8 @@ async function run() {
     await choose('Another day');
     assert.equal(await day.inputValue(), '');
     assert.ok((await day.boundingBox()).height >= 44);
+    // Without this, iPhone Safari makes the date box wider than the page.
+    assert.equal(await day.evaluate((el) => getComputedStyle(el).appearance), 'none');
     assert.equal(await page.getByLabel('Watering date').count(), 1);
     for (const value of ['', '2026-12-24', '2027-01-05']) {
       await day.fill(value);
