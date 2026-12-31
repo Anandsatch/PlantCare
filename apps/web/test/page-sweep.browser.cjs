@@ -351,6 +351,70 @@ const checks = {
     const [saved] = await store(page);
     assert.deepEqual([saved.name, saved.interval, saved.photo], ['Changed', 12, true]);
   },
+  async 'a half-entered plant waits until it is saved or cleared'({ page, context }) {
+    const fill = async () => {
+      await go(page, '#/add', '#create');
+      await page.fill('#name', 'Half');
+      await page.selectOption('#species', 'pothos');
+      await page.getByLabel('Outdoors').check();
+      await page.getByLabel('Yesterday').check();
+      await page.getByLabel('Photo library').setInputFiles(await picture(page));
+      await page.getByRole('button', { name: 'Replace' }).waitFor();
+      await page.waitForTimeout(100);
+    };
+    const kept = async () => {
+      await text(page, 'We kept what you entered last time.');
+      assert.equal(await page.inputValue('#name'), 'Half');
+      assert.equal(await page.inputValue('#species'), 'pothos');
+      assert.ok(await page.getByLabel('Outdoors').isChecked());
+      assert.ok(await page.getByLabel('Yesterday').isChecked());
+      assert.ok(await page.locator('.pc-photo img').isVisible());
+    };
+    const blank = async () => {
+      await page.locator('#create').waitFor();
+      assert.equal(await page.inputValue('#name'), '');
+      assert.equal(await page.locator('#kept').count(), 0);
+      assert.equal(await page.locator('.pc-photo img').isVisible(), false);
+    };
+    await fill();
+    await go(page, '#/', '.welcome');
+    await go(page, '#/add', '#create');
+    await kept();
+    await page.clock.runFor(500);
+    await page.reload();
+    await kept();
+    // Opening the app shows the garden, not the form.
+    await page.goto('about:blank');
+    await page.goto(base.href);
+    await page.getByRole('heading', { name: 'My garden' }).waitFor();
+    await go(page, '#/add', '#create');
+    await kept();
+    // Another tab offers it too, but not once it has been saved.
+    const other = await context.newPage();
+    await other.goto(base.href + '#/');
+    await other.locator('.welcome').waitFor();
+    await page.locator('#save').click();
+    await page.getByRole('heading', { name: 'Half' }).waitFor();
+    await go(other, '#/add', '#create');
+    assert.equal(await other.inputValue('#name'), '');
+    assert.equal((await store(page)).length, 1);
+    await go(page, '#/add', '#create');
+    await blank();
+    await page.reload();
+    await blank();
+    await fill();
+    await go(page, '#/', '.row');
+    await go(page, '#/add', '#create');
+    await page.getByRole('button', { name: 'Start over' }).click();
+    await page.locator('#kept').waitFor({ state: 'detached' });
+    await blank();
+    await page.reload();
+    await blank();
+    // Opening the page and leaving it keeps nothing.
+    await go(page, '#/', '.row');
+    await go(page, '#/add', '#create');
+    await blank();
+  },
   async 'place search messages are visible on a small screen'({ page }) {
     for (const size of [{ width: 320, height: 568 }, { width: 844, height: 390 }]) {
       await page.setViewportSize(size);

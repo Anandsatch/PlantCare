@@ -1,6 +1,6 @@
 import { localDay, yesterday } from './garden';
 
-/** What someone was entering when they had to sign in again. Kept apart from the garden and its backups. */
+/** What someone was entering when they left or had to sign in again. Kept apart from the garden and its backups. */
 export type Draft = {
   id: string;
   /** The page to return to, such as "/add". */
@@ -33,7 +33,8 @@ export function readAnswer({ answer, day }: LastWatered, now = new Date()): Last
   return { answer: 'other', day };
 }
 
-const KEY = 'current';
+/** `current` is a page to return to after signing in. `unfinished` waits until Add a plant is opened again. */
+export type Slot = 'current' | 'unfinished';
 const WAIT_MS = 3000;
 /** Gives up after a few seconds, so a stuck database can't hold up the app. Work that gave up never lands later. */
 export async function store<T>(
@@ -77,14 +78,15 @@ export async function store<T>(
     };
   });
 }
-export const saveDraft = (draft: Draft) => store('readwrite', (drafts) => drafts.put(draft, KEY));
-export const readDraft = () => store<Draft | undefined>('readonly', (drafts) => drafts.get(KEY));
+export const saveDraft = (draft: Draft, slot: Slot = 'current') => store('readwrite', (drafts) => drafts.put(draft, slot));
+export const readDraft = (slot: Slot = 'current') =>
+  store<Draft | undefined>('readonly', (drafts) => drafts.get(slot));
 /** Removes this draft only. Another tab may have kept a newer one. */
-export const clearDraft = (id: string) =>
+export const clearDraft = (id: string, slot: Slot = 'current') =>
   store('readwrite', (drafts) => {
-    const request = drafts.get(KEY);
+    const request = drafts.get(slot);
     request.onsuccess = () => {
-      if (request.result?.id === id) drafts.delete(KEY);
+      if (request.result?.id === id) drafts.delete(slot);
     };
     return request;
   });
