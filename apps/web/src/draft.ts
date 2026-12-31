@@ -6,6 +6,8 @@ export type Draft = {
   /** The page to return to, such as "/add". */
   page: string;
   photo: ArrayBuffer | null;
+  /** When the entry last changed, not when it was stored. Tells which of two copies is newer. */
+  at?: number;
   plant?: {
     /** The id it is saved under. Two copies of one entry share it, so they can't become two plants. */
     id: string;

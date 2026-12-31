@@ -125,12 +125,15 @@ const FINISHED: Record<Slot, string> = {
   unfinished: 'plantcare.finished-plant',
 };
 /** Remembers the draft as finished first. If removing it fails, the next launch skips it and tries again. */
-async function discard(id: string, slot: Slot = 'current') {
+function markFinished(id: string, slot: Slot) {
   try {
     localStorage.setItem(FINISHED[slot], id);
   } catch {
-    // Removing it below is enough.
+    // Removing it is enough.
   }
+}
+async function discard(id: string, slot: Slot = 'current') {
+  markFinished(id, slot);
   await clearDraft(id, slot).catch(() => {});
 }
 function isFinished(id: string, slot: Slot = 'current') {
@@ -170,13 +173,20 @@ async function latestUnfinished() {
   if (!unstored) unfinished = await readDraft('unfinished', 1000).catch(() => unfinished);
   if (unfinished && isFinished(unfinished.id, 'unfinished')) dropUnfinished(unfinished.id);
 }
-function dropUnfinished(id: string) {
+/** `finished` is false when the form was only emptied. The same entry can still go on. */
+function dropUnfinished(id: string, finished = true) {
+  // Now, not after a write that is still waiting. The page may open again before that.
+  if (finished) markFinished(id, 'unfinished');
   if (unfinished?.id === id) {
     unfinished = undefined;
-    unstored = false;
+    unstored = 'storing';
   }
-  storing = storing.then(() => discard(id, 'unfinished'));
+  storing = storing.then(async () => {
+    await clearDraft(id, 'unfinished').catch(() => {});
+    if (!unfinished) unstored = false;
+  });
 }
+const newer = (a: Draft, b: Draft) => (a.at ?? 0) > (b.at ?? 0);
 /** False if the person left while it was being saved. Nothing is kept then. */
 async function keepDraft(entry: Omit<Draft, 'id'>, stillHere: () => boolean) {
   const draft = { ...entry, id: crypto.randomUUID() };
@@ -694,6 +704,7 @@ function add(draft?: Draft, returned = false) {
   let over = false;
   /** Something changed since it was last kept. */
   let touched = false;
+  let changedAt = draft?.at ?? 0;
   let lastKept: Draft | undefined;
   // The day they meant when they answered. Today is another day after midnight.
   let watered = draft?.plant?.watered ?? { answer: '', day: '' };
@@ -758,7 +769,7 @@ function add(draft?: Draft, returned = false) {
   };
   keepPage = async (stillHere) =>
     keepDraft(
-      { page: '/add', photo: selectedPhoto && (await selectedPhoto.arrayBuffer()), plant: entered() },
+      { page: '/add', photo: selectedPhoto && (await selectedPhoto.arrayBuffer()), at: changedAt, plant: entered() },
       stillHere,
     );
   const keepNow = () => {
@@ -768,11 +779,12 @@ function add(draft?: Draft, returned = false) {
     touched = false;
     const plant = entered();
     if (plant.name.trim() || plant.species || plant.outdoors || plant.watered.answer || selectedPhoto)
-      keepUnfinished((lastKept = { id: unfinishedId, page: '/add', photo: photoBytes, plant }));
-    else if (unfinished?.id === unfinishedId) dropUnfinished(unfinishedId);
+      keepUnfinished((lastKept = { id: unfinishedId, page: '/add', photo: photoBytes, at: changedAt, plant }));
+    else if (unfinished?.id === unfinishedId) dropUnfinished(unfinishedId, false);
   };
-  const keepSoon = () => {
+  const keepSoon = (at = Date.now()) => {
     touched = true;
+    changedAt = at;
     clearTimeout(timer);
     timer = setTimeout(keepNow, 400);
   };
@@ -793,7 +805,8 @@ function add(draft?: Draft, returned = false) {
   };
   document.addEventListener('visibilitychange', hidden);
   window.addEventListener('pagehide', keepNow);
-  if (returned) keepSoon();
+  // Unless another tab kept something newer meanwhile.
+  if (draft && returned && draft !== unfinished && !(unfinished && newer(unfinished, draft))) keepSoon(draft.at);
   if (draft)
     el('startOver').onclick = () => {
       finish();
@@ -1603,9 +1616,13 @@ async function route() {
   const [, page, id] = location.hash.split('/');
   try {
     if (page === 'add') {
+      const returned = !!draft;
       if (!draft) await latestUnfinished();
+      else if (unfinished && isFinished(unfinished.id, 'unfinished')) dropUnfinished(unfinished.id);
       if (seq !== loadId) return;
-      add(draft ?? unfinished, !!draft);
+      // The same plant may have been changed in another tab while signing in.
+      if (!draft || (unfinished && unfinished.id === draft.plant?.id && newer(unfinished, draft))) draft = unfinished;
+      add(draft, returned);
     }
     else if (page === 'backup') backup();
     else if (page === 'check' && !id) diagnose(undefined, draft);

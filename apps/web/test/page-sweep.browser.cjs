@@ -484,6 +484,87 @@ const checks = {
     await page.getByRole('heading', { name: 'Single' }).waitFor();
     assert.equal((await store(page)).length, 1);
   },
+  async 'an unfinished plant changed elsewhere while signing in keeps the newer one'({ page, context }) {
+    await page.evaluate(() =>
+      localStorage.setItem('plantcare.garden-location.v1', JSON.stringify({ lat: 40, lon: -74, label: 'Home' })));
+    await reply(page, 'weather', 401, { ok: false });
+    await page.reload();
+    await go(page, '#/add', '#create');
+    await page.fill('#name', 'Older');
+    await page.clock.runFor(500);
+    await page.waitForTimeout(200);
+    const other = await context.newPage();
+    await other.goto(base.href);
+    await other.locator('.welcome').waitFor();
+    await go(other, '#/add', '#create');
+    assert.equal(await other.inputValue('#name'), 'Older');
+    let release;
+    const held = new Promise((resolve) => (release = resolve));
+    await context.route('**/signin', async (route) => {
+      await held;
+      await route.fallback();
+    });
+    await page.locator('#weather').click();
+    await page.locator('#settings').getByRole('link', { name: 'Sign in' }).click({ noWaitAfter: true });
+    await page.waitForTimeout(300);
+    // Leaving stores it at once. Moving the clock would wait for the first tab.
+    await other.fill('#name', 'Newer');
+    await go(other, '#/', '.welcome');
+    await other.waitForTimeout(200);
+    release();
+    await text(page, 'Welcome back. We kept what you entered.');
+    assert.equal(await page.inputValue('#name'), 'Newer');
+    await page.clock.runFor(500);
+    await page.waitForTimeout(200);
+    await go(other, '#/add', '#create');
+    assert.equal(await other.inputValue('#name'), 'Newer');
+  },
+  async 'starting over holds while the last change is still being stored'({ page }) {
+    await go(page, '#/add', '#create');
+    await page.fill('#name', 'Stored');
+    await page.clock.runFor(500);
+    await page.waitForTimeout(200);
+    await page.fill('#name', 'Stored later');
+    await page.evaluate(() => {
+      window.heldDatabase = indexedDB;
+      const open = indexedDB.open.bind(indexedDB);
+      // Only the next use of the draft storage waits.
+      indexedDB.open = (name, version) => {
+        if (name !== 'plantcare-draft' || window.release) return open(name, version);
+        const request = {};
+        window.release = () => {
+          const real = open(name, version);
+          real.onsuccess = () => {
+            request.result = real.result;
+            request.onsuccess();
+          };
+        };
+        return request;
+      };
+    });
+    await go(page, '#/', '.welcome');
+    await go(page, '#/add', '#create');
+    assert.equal(await page.inputValue('#name'), 'Stored later');
+    await page.getByRole('button', { name: 'Start over' }).click();
+    await page.waitForTimeout(300);
+    assert.equal(await page.inputValue('#name'), '');
+    await page.evaluate(() => window.release());
+    await page.waitForTimeout(300);
+    await page.reload();
+    await page.locator('#create').waitFor();
+    assert.equal(await page.inputValue('#name'), '');
+  },
+  async 'an unfinished plant emptied and entered again is kept'({ page }) {
+    await go(page, '#/add', '#create');
+    for (const name of ['First', '', 'Second']) {
+      await page.fill('#name', name);
+      await page.clock.runFor(500);
+      await page.waitForTimeout(200);
+    }
+    await go(page, '#/', '.welcome');
+    await go(page, '#/add', '#create');
+    assert.equal(await page.inputValue('#name'), 'Second');
+  },
   async 'an unfinished plant opened again at once has its photo'({ page }) {
     await go(page, '#/add', '#create');
     await page.evaluate(() => {
