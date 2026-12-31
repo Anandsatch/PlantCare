@@ -15,6 +15,8 @@ export type Draft = {
     outdoors: boolean;
     watered: LastWatered;
   };
+  /** What was changed on an Edit page. `photo` counts only when `newPhoto` is set. */
+  edit?: { name: string; own: boolean; days: string; newPhoto: boolean };
 };
 export type LastWatered = { answer: string; day: string };
 

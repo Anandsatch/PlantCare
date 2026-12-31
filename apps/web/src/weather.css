@@ -13,6 +13,7 @@
 }
 .gw-info strong {
   display: block;
+  outline: none;
   margin-bottom: 0.3rem;
   font: 600 1.3rem/1.25 var(--serif);
   overflow-wrap: anywhere;
@@ -23,6 +24,13 @@
 .garden-weather small {
   font-size: 0.86rem;
   color: var(--muted);
+}
+.garden-weather a.primary {
+  font-size: 1.08rem;
+  color: var(--contrast);
+}
+.gw-message {
+  scroll-margin: 1.35rem;
 }
 .gw-message:empty {
   display: none;

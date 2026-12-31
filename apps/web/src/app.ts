@@ -13,10 +13,14 @@ import {
   deleteCheck,
   deletePlant,
   dueAt,
+  EARLIEST_DAY,
   editPlant,
+  lastWatering,
   localDay,
   nextCareAt,
+  onOtherTab,
   pastTime,
+  PlantGone,
   readGarden,
   removeSavedWatering,
   restoreSoilCheck,
@@ -37,6 +41,7 @@ import {
   yesterday,
   type Adjustment,
   type Change,
+  type Edit,
   type HealthCheck,
   type Plant,
   type SoilFeel,
@@ -63,7 +68,28 @@ const signs = {
 const camera =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8Q2 6 4 6H7L9 3H15L17 6H20Q22 6 22 8V18Q22 20 20 20H4Q2 20 2 18Z"/><circle cx="12" cy="13" r="4"/></svg>';
 const dropIcon = '<svg aria-hidden="true" viewBox="0 0 24 24"><path d="' + drop + '"/></svg>';
-const dateLabel = (date: Date) => date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+/** Names the year once the date is far enough away to be mistaken for a recent one. */
+const dateLabel = (date: Date) =>
+  date.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    ...(Math.abs(Date.now() - +date) > 180 * 86_400_000 && { year: 'numeric' }),
+  });
+/** What a plant is called when its name is left empty. */
+const unnamed = (species: string, label: string) => (species === 'species_unknown' ? 'My plant' : label);
+const failure = (error: unknown, message: string) =>
+  error instanceof PlantGone ? 'This plant is no longer in your garden.' : message;
+/** Clears a message after ten minutes, so it isn't read as news the next day. Call it on every redraw. */
+function expiring(host: HTMLElement) {
+  let text = '';
+  let since = 0;
+  return () => {
+    if (host.textContent !== text) {
+      text = host.textContent ?? '';
+      since = Date.now();
+    } else if (text && Date.now() - since > 600_000) host.replaceChildren();
+  };
+}
 const back = (path = '/', label = 'My garden') =>
   '<a class="back" href="#' + path + '">← ' + label + '</a>';
 const checkLink = '<a class="check" href="#/check">' + camera + ' Quick plant check <span>›</span></a>';
@@ -79,6 +105,13 @@ let cleanup = () => {};
 let cleanupWeather = () => {};
 let downloads: string[] = [];
 let renderCare = () => {};
+/** Shows plants changed in another tab. Each page that lists or details plants sets its own. */
+let showSaved: (saved: Plant[]) => void = () => {};
+/** Where the garden was scrolled to when a plant was opened. */
+let gardenScroll = 0;
+/** Keeps what was entered on this page while the person signs in again. */
+let keepPage: ((stillHere: () => boolean) => Promise<boolean>) | undefined;
+let atHome = false;
 let loadId = 0;
 let offlineError = false;
 let started = false;
@@ -132,8 +165,16 @@ function displayWeather() {
   weatherButton.querySelector('span')!.textContent = gardenLabel() || 'Garden weather';
   renderCare();
 }
+async function reread() {
+  const page = showSaved;
+  const known = plants;
+  const saved = await readGarden().catch(() => null);
+  // A change made here meanwhile is newer than what was read.
+  if (saved && page === showSaved && known === plants) page(saved);
+}
 async function refresh() {
   notice();
+  void reread();
   const task = refreshWeather();
   displayWeather();
   await task;
@@ -141,7 +182,7 @@ async function refresh() {
 }
 function openWeather() {
   cleanupWeather();
-  cleanupWeather = mountWeather(el('weatherBody'), displayWeather, () => settings.close());
+  cleanupWeather = mountWeather(el('weatherBody'), displayWeather, () => settings.close(), keepPage);
   settings.showModal();
 }
 weatherButton.onclick = openWeather;
@@ -222,7 +263,7 @@ const soilDry =
   '<button type="button" class="answer" data-act="later">I’ll do it later</button>' +
   '<p class="error" role="alert"></p>';
 function last(plant: Plant) {
-  const time = plant.waterings.at(-1);
+  const time = lastWatering(plant);
   if (time == null) return 'No watering recorded';
   const day = wateringDay(time, plant.dateOnly);
   return (
@@ -279,28 +320,30 @@ function home() {
   const sections = { water: el('watering'), check_soil: el('checking'), skip: el('settled') };
   const toast = el('undo');
   const sheet = el<HTMLDialogElement>('sheet');
-  const rows = new Map(
-    plants.map((p) => {
-      const row = document.createElement('div');
-      row.className = 'row';
-      row.dataset.id = p.id;
-      row.innerHTML =
-        photo(p) +
-        '<div><h3><a href="#/plant/' +
-        p.id +
-        '">' +
-        escaped(p.name) +
-        '</a></h3>' +
-        (p.name === p.label ? '' : '<span class="species">' + escaped(p.label) + '</span>') +
-        '<small></small><small class="next"></small></div><div class="state"></div>';
-      return [p.id, row];
-    }),
-  );
+  const looks = (p: Plant) => [p.name, p.photo?.byteLength].join();
+  function drawRow(p: Plant) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    row.dataset.id = p.id;
+    row.dataset.looks = looks(p);
+    row.innerHTML =
+      photo(p) +
+      '<div><h3><a href="#/plant/' +
+      p.id +
+      '">' +
+      escaped(p.name) +
+      '</a></h3>' +
+      (p.name === p.label ? '' : '<span class="species">' + escaped(p.label) + '</span>') +
+      '<small></small><small class="next"></small></div><div class="state"></div>';
+    return row;
+  }
+  const rows = new Map(plants.map((p) => [p.id, drawRow(p)]));
   let order = '';
   let busy = false;
   let quietUntil = 0;
   let undoable: Change[] = [];
   let chosen = '';
+  const expire = expiring(toast);
   const due = () => byUrgency(plants, getWeather()).filter((p) => daysLate(p, getWeather()) !== null);
 
   function say(message: string, changes: Change[] = []) {
@@ -347,9 +390,9 @@ function home() {
       quietUntil = Date.now() + 500;
       done(changes);
       renderCare();
-    } catch {
+    } catch (error) {
       if (!sheet.isConnected) return;
-      const message = 'Couldn’t save this change. Check storage and try again.';
+      const message = failure(error, 'Couldn’t save this change. Check storage and try again.');
       if (sheet.open) sheet.querySelector('.error')!.textContent = message;
       else say(message);
     } finally {
@@ -372,7 +415,8 @@ function home() {
     if (changes.length && (event.target as Element).closest('button'))
       void change(
         () => undo(changes),
-        () => say(changes.length > 1 ? 'Undone for ' + changes.length + ' plants.' : changes[0].after.name + ' is back as it was.'),
+        (undone) =>
+          say(undone.length > 1 ? 'Undone for ' + undone.length + ' plants.' : undone[0].after.name + ' is back as it was.'),
       );
   };
   sheet.onclick = (event) => {
@@ -413,7 +457,35 @@ function home() {
   cleanup = () => {
     app.onclick = null;
   };
+  showSaved = (saved) => {
+    if (busy) return;
+    plants = saved;
+    if (!saved.length) {
+      cleanup();
+      showSaved = renderCare = () => {};
+      return home();
+    }
+    const ids = new Set(saved.map(({ id }) => id));
+    for (const [id, row] of rows)
+      if (!ids.has(id)) {
+        row.remove();
+        rows.delete(id);
+      }
+    for (const p of saved) {
+      const row = rows.get(p.id);
+      if (row?.dataset.looks === looks(p)) continue;
+      row?.remove();
+      rows.set(p.id, drawRow(p));
+      order = '';
+    }
+    if (sheet.open && !ids.has(chosen)) {
+      sheet.close();
+      say('This plant is no longer in your garden.');
+    }
+    renderCare();
+  };
   renderCare = () => {
+    expire();
     const weather = getWeather();
     const sorted = byUrgency(plants, weather).map((p) => ({ p, state: status(p, weather), row: rows.get(p.id)! }));
     for (const { p, state, row } of sorted) {
@@ -475,7 +547,9 @@ const lastWateredQuestion =
   ]
     .map(([value, text]) => '<label><input type="radio" name="watered" value="' + value + '"> ' + text + '</label>')
     .join('') +
-  '</fieldset><label id="otherDay" hidden>Watering date<input type="date" id="lastDay" required disabled></label>';
+  '</fieldset><label id="otherDay" hidden>Watering date<input type="date" id="lastDay" min="' +
+  EARLIEST_DAY +
+  '" required disabled></label>';
 /** Show the date field for Another day. Returns a reader for the current answer. */
 function mountLastWatered(form: HTMLFormElement, saved?: { answer: string; day: string }) {
   const day = el<HTMLInputElement>('lastDay');
@@ -541,7 +615,7 @@ function add(draft?: Draft) {
   }
   const record = (): Plant => ({
     id: '',
-    name: name.value.trim() || species.selectedOptions[0].text,
+    name: name.value.trim() || unnamed(species.value, species.selectedOptions[0].text),
     species: species.value,
     label: species.selectedOptions[0].text,
     indoor: !outside.checked,
@@ -553,7 +627,7 @@ function add(draft?: Draft) {
     const draft = record();
     const days = baseDays(draft);
     // Shows the name the plant gets if this stays empty.
-    name.placeholder = draft.species ? draft.label : 'e.g. Fernanda';
+    name.placeholder = draft.species ? unnamed(draft.species, draft.label) : 'e.g. Fernanda';
     el('area').hidden = !usesWeather(draft);
     el('area').textContent = gardenLabel() ? 'Change garden location' : 'Set garden location';
     el('hint').textContent =
@@ -570,26 +644,27 @@ function add(draft?: Draft) {
     if (event.target !== species) renderCare();
   };
   renderCare();
+  keepPage = async (stillHere) => {
+    const { species: slug, label, indoor } = record();
+    const entry = {
+      page: '/add',
+      photo: selectedPhoto && (await selectedPhoto.arrayBuffer()),
+      plant: {
+        name: name.value,
+        species: slug,
+        label,
+        fromPhoto: autoFilled,
+        outdoors: !indoor,
+        watered: dateAnswer(lastWatered()),
+      },
+    };
+    return keepDraft(entry, stillHere);
+  };
   const photos = mountPhotos(el('photos'), {
     mode: 'identify',
     initial: selectedPhoto,
     results: el('match'),
-    onSignIn: async (stillHere) => {
-      const { species: slug, label, indoor } = record();
-      const entry = {
-        page: '/add',
-        photo: selectedPhoto && (await selectedPhoto.arrayBuffer()),
-        plant: {
-          name: name.value,
-          species: slug,
-          label,
-          fromPhoto: autoFilled,
-          outdoors: !indoor,
-          watered: dateAnswer(lastWatered()),
-        },
-      };
-      return keepDraft(entry, stillHere);
-    },
+    onSignIn: keepPage,
     onClose: () => {
       location.hash = '/';
     },
@@ -657,12 +732,14 @@ function add(draft?: Draft) {
     }
   };
 }
-function edit(p: Plant) {
+function edit(p: Plant, draft?: Draft) {
   document.title = 'Edit ' + p.name + ' · PlantCare';
   const path = '/plant/' + p.id;
   app.innerHTML =
     back(path, 'Plant details') +
-    '<h1>Edit plant</h1><div id="photos"></div>' +
+    '<h1>Edit plant</h1>' +
+    (draft ? '<p id="kept" role="status">Welcome back. We kept what you entered.</p>' : '') +
+    '<div id="photos"></div>' +
     '<form id="edit" class="plant-form"><label>Plant name (optional)<input id="name" maxlength="64" autocomplete="off"></label>' +
     '<fieldset><legend>Watering schedule</legend><label><input type="radio" name="schedule" id="automatic" checked> Automatic</label>' +
     '<label><input type="radio" name="schedule" id="own"> My own</label></fieldset>' +
@@ -680,13 +757,22 @@ function edit(p: Plant) {
   const automatic = { ...p, interval: null };
   const base = baseDays(p);
   // Undefined until the photo changes, so an edit to the name leaves the saved photo alone.
-  let changedPhoto: Blob | null | undefined;
+  let changedPhoto: Blob | null | undefined = draft?.edit?.newPhoto ? jpeg(draft.photo) : undefined;
   let saving = false;
   let preparing = false;
   name.value = p.name;
-  name.placeholder = p.label;
+  name.placeholder = unnamed(p.species, p.label);
   own.checked = p.interval !== null;
   interval.value = String(p.interval ?? base ?? '');
+  if (draft?.edit) {
+    name.value = draft.edit.name;
+    own.checked = draft.edit.own;
+    interval.value = draft.edit.days;
+  }
+  keepPage = async (stillHere) => {
+    const edit = { name: name.value, own: own.checked, days: interval.value, newPhoto: changedPhoto !== undefined };
+    return keepDraft({ page: '/edit/' + p.id, photo: changedPhoto ? await changedPhoto.arrayBuffer() : null, edit }, stillHere);
+  };
   form.oninput = () => {
     el('days').hidden = interval.disabled = !own.checked;
     el('hint').textContent = own.checked
@@ -699,7 +785,7 @@ function edit(p: Plant) {
   form.dispatchEvent(new Event('input'));
   cleanup = mountPhotos(el('photos'), {
     mode: 'choose',
-    initial: p.photo && new Blob([p.photo], { type: 'image/jpeg' }),
+    initial: changedPhoto === undefined ? jpeg(p.photo) : changedPhoto,
     onClose: () => {},
     onPreparing: (busy) => {
       preparing = busy;
@@ -715,15 +801,22 @@ function edit(p: Plant) {
     saving = save.disabled = true;
     el('saveError').textContent = '';
     try {
-      await editPlant(p.id, {
-        name: name.value.trim() || p.label,
-        interval: own.checked ? interval.valueAsNumber : null,
+      const days = own.checked ? interval.valueAsNumber : null;
+      const changes: Edit = {
+        // Only what changed here, so a change made in another tab stays.
+        ...(name.value !== p.name && { name: name.value.trim() || unnamed(p.species, p.label) }),
+        ...(days !== p.interval && { interval: days }),
         photo: changedPhoto && (await changedPhoto.arrayBuffer()),
-      });
-      if (form.isConnected) location.replace('#' + path);
-    } catch {
+      };
+      await editPlant(p.id, changes);
+      void dropDraft();
       if (!form.isConnected) return;
-      el('saveError').textContent = 'Couldn’t save on this device. Check storage space and try again.';
+      // Going back leaves one entry for the plant, so Back then opens the garden.
+      if (history.state?.fromPlant) history.back();
+      else location.replace('#' + path);
+    } catch (error) {
+      if (!form.isConnected) return;
+      el('saveError').textContent = failure(error, 'Couldn’t save on this device. Check storage space and try again.');
       saving = false;
       save.disabled = preparing;
     }
@@ -754,7 +847,9 @@ function detail(initial: Plant) {
     '<section class="ledger"><h2>Watering history</h2><p id="last" tabindex="-1"></p><div id="week"></div>' +
     '<button class="primary" id="water">Mark watered</button>' +
     '<details id="past"><summary>Log a past watering</summary>' +
-    '<form id="backdate"><label>Watering date<input type="date" id="day" required></label>' +
+    '<form id="backdate"><label>Watering date<input type="date" id="day" min="' +
+    EARLIEST_DAY +
+    '" required></label>' +
     '<button class="primary" id="saveDay">Save watering</button></form></details>' +
     '<div id="feedback" role="status"></div>' +
     '<details id="events"><summary>All waterings</summary><ul id="history"></ul></details></section><div id="checks"></div>' +
@@ -764,18 +859,28 @@ function detail(initial: Plant) {
     camera +
     ' Check plant health <span>›</span></a><div id="remove" class="remove"></div>';
   mountRemove(el('remove'), () => p);
+  app.querySelector<HTMLElement>('.detail .bar a')!.onclick = (event) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey) return;
+    event.preventDefault();
+    history.pushState({ fromPlant: true }, '', '#/edit/' + p.id);
+    void route();
+  };
   el('location').onclick = openWeather;
   const button = el<HTMLButtonElement>('water');
   const past = el<HTMLDetailsElement>('past');
   const day = el<HTMLInputElement>('day');
   const saveDay = el<HTMLButtonElement>('saveDay');
+  // Kept current, so a page left open past midnight accepts the new yesterday.
+  const limit = () => (day.max = yesterday());
   past.ontoggle = () => {
     if (!past.open) return;
-    const yesterday = new Date();
-    yesterday.setDate(yesterday.getDate() - 1);
-    day.value = day.max = localDay(yesterday);
+    day.value = limit();
     el('feedback').textContent = '';
   };
+  day.onfocus = limit;
+  // A click comes before the browser checks the field.
+  saveDay.addEventListener('click', limit);
+  const expire = expiring(el('feedback'));
   const verdict = el('verdict');
   const soil = el('soil');
   const drawHistory = mountHistory(el('history'), {
@@ -790,6 +895,8 @@ function detail(initial: Plant) {
   let panel: 'closed' | 'question' | 'dry' = 'closed';
   let savingSoil = false;
   let previousCheck: Plant['soilCheck'];
+  /** The soil check made on this page. Only then is the one before it known. */
+  let ownCheck: number | undefined;
   let shown = '';
   function showSoil(next: typeof panel) {
     if (next === panel) return;
@@ -814,11 +921,11 @@ function detail(initial: Plant) {
       p = saved;
       showSoil(p.soilCheck?.feel === 'dry' && panel !== 'closed' ? 'dry' : 'closed');
       renderCare();
-    } catch {
+    } catch (error) {
       if (!soil.isConnected) return;
-      const message = 'Couldn’t save this change. Check storage and try again.';
-      const error = soil.querySelector('.error');
-      if (error) error.textContent = message;
+      const message = failure(error, 'Couldn’t save this change. Check storage and try again.');
+      const line = soil.querySelector('.error');
+      if (line) line.textContent = message;
       else el('advice').textContent = message;
     } finally {
       savingSoil = false;
@@ -837,9 +944,10 @@ function detail(initial: Plant) {
   };
   el('undoSoil').onclick = async () => {
     const undone = p.soilCheck;
+    if (!undone) return;
     showSoil('closed');
-    await changeSoil(() => restoreSoilCheck(p.id, previousCheck));
-    if (p.soilCheck !== undone) previousCheck = undefined;
+    await changeSoil(() => restoreSoilCheck(p.id, undone.at, undone.at === ownCheck ? previousCheck : undefined));
+    if (p.soilCheck !== undone) previousCheck = ownCheck = undefined;
   };
   el('switchBack').onclick = async () => {
     const moved = activeAdjustment(p);
@@ -852,7 +960,11 @@ function detail(initial: Plant) {
     if (feel) {
       const before = p.soilCheck;
       await changeSoil(() => saveSoilAnswer(p.id, feel as SoilFeel));
-      if (p.soilCheck !== before) previousCheck = before;
+      if (p.soilCheck !== before) {
+        previousCheck = before;
+        ownCheck = p.soilCheck?.at;
+        renderCare();
+      }
     } else if (act === 'later') {
       showSoil('closed');
       renderCare();
@@ -862,7 +974,29 @@ function detail(initial: Plant) {
       if (error) error.textContent = 'Couldn’t log this watering. Check storage and try again.';
     }
   };
+  const drawChecks = () =>
+    showChecks(el('checks'), p, (saved) => {
+      p = saved;
+      renderCare();
+    });
+  showSaved = (saved) => {
+    const next = saved.find(({ id }) => id === p.id);
+    if (!next) {
+      message = p.name + ' is no longer in your garden.';
+      return location.replace('#/');
+    }
+    if (savingSoil || button.disabled) return;
+    const text = (plant: Plant) => JSON.stringify({ ...plant, photo: plant.photo?.byteLength });
+    if (text(next) === text(p)) return;
+    const before = p;
+    p = next;
+    if (next.name !== before.name || next.photo?.byteLength !== before.photo?.byteLength) return detail(next);
+    if (JSON.stringify(next.checks) !== JSON.stringify(before.checks)) drawChecks();
+    if (next.soilCheck?.at !== before.soilCheck?.at) showSoil('closed');
+    renderCare();
+  };
   renderCare = () => {
+    expire();
     const state = status(p, getWeather());
     const check = activeSoilCheck(p);
     const moved = activeAdjustment(p);
@@ -877,6 +1011,8 @@ function detail(initial: Plant) {
     el('soilFirst').hidden = asking ? state === 'check_soil' : state !== 'water' || !!check;
     el('soilFirst').textContent = asking ? 'Close soil check' : 'Check the soil first';
     el('undoSoil').hidden = !check || state === 'check_soil';
+    // Without the check before it, there is nothing to go back to.
+    el('undoSoil').textContent = p.soilCheck?.at === ownCheck ? 'Undo soil check' : 'Remove soil check';
     el('switchBack').hidden = !moved;
     el('switchBack').textContent = p.interval ? 'Switch back to my schedule' : 'Switch back to the usual dates';
     el('location').hidden = !usesWeather(p);
@@ -920,10 +1056,7 @@ function detail(initial: Plant) {
     drawHistory(p);
   };
   renderCare();
-  showChecks(el('checks'), p, (saved) => {
-    p = saved;
-    renderCare();
-  });
+  drawChecks();
   button.onclick = () => logWatering();
   el<HTMLFormElement>('backdate').onsubmit = (event) => {
     event.preventDefault();
@@ -950,9 +1083,9 @@ function detail(initial: Plant) {
       showSoil('closed');
       renderCare();
       return true;
-    } catch {
+    } catch (error) {
       if (button.isConnected)
-        el('feedback').textContent = 'Couldn’t log this watering. Check storage and try again.';
+        el('feedback').textContent = failure(error, 'Couldn’t log this watering. Check storage and try again.');
       return false;
     } finally {
       button.disabled = saveDay.disabled = day.disabled = false;
@@ -1108,7 +1241,8 @@ async function saveProblem(id: string, result: HealthCheck, problem: WaterProble
   const weather = getWeather();
   try {
     saved = await saveWaterProblem(id, result, problem, weather);
-  } catch {
+  } catch (error) {
+    if (error instanceof PlantGone) return void line('This plant is no longer in your garden, so the result can’t be saved.');
     line('Couldn’t save this result, so your dates haven’t changed. Check storage space and try again.');
     action('Try again', () => saveProblem(id, result, problem, host));
     return;
@@ -1164,13 +1298,15 @@ async function saveProblem(id: string, result: HealthCheck, problem: WaterProble
       try {
         const p = await saveSoilAnswer(id, feel);
         const check = activeSoilCheck(p);
+        // The answer replaces the older one.
+        host.querySelector('.moved')?.remove();
         question.innerHTML = '<p tabindex="-1"></p>';
         const done = question.querySelector('p')!;
         done.textContent = check ? soilAdvice(check) : 'Soil check saved.';
         done.focus();
-      } catch {
-        const error = question.querySelector('.error');
-        if (error) error.textContent = 'Couldn’t save this answer. Check storage and try again.';
+      } catch (error) {
+        const line = question.querySelector('.error');
+        if (line) line.textContent = failure(error, 'Couldn’t save this answer. Check storage and try again.');
       }
       busy = false;
     };
@@ -1196,17 +1332,15 @@ function diagnose(p?: Plant, draft?: Draft) {
     (p ? '<p>Checking ' + escaped(p.name) + '</p>' : '') +
     '<div id="photos"></div>';
   let chosen = jpeg(draft?.photo);
+  keepPage = async (stillHere) =>
+    keepDraft({ page: p ? '/check/' + p.id : '/check', photo: chosen && (await chosen.arrayBuffer()) }, stillHere);
   cleanup = mountPhotos(el('photos'), {
     mode: 'diagnose',
     initial: chosen,
     onPhoto: (blob) => {
       chosen = blob;
     },
-    onSignIn: async (stillHere) =>
-      keepDraft(
-        { page: p ? '/check/' + p.id : '/check', photo: chosen && (await chosen.arrayBuffer()) },
-        stillHere,
-      ),
+    onSignIn: keepPage,
     care: p && (() => careDetails(p, getWeather())),
     onWaterProblem: p && ((result, problem, host) => saveProblem(p.id, result, problem, host)),
     onSave:
@@ -1215,9 +1349,8 @@ function diagnose(p?: Plant, draft?: Draft) {
         try {
           await saveCheck(p.id, result);
           void dropDraft();
-        } catch {
-          const garden = await readGarden().catch(() => null);
-          return garden && !garden.some(({ id }) => id === p.id)
+        } catch (error) {
+          return error instanceof PlantGone
             ? 'This plant is no longer in your garden, so the result can’t be saved.'
             : 'Couldn’t save this result. Check storage space and try again.';
         }
@@ -1234,9 +1367,12 @@ function backup() {
 }
 async function route() {
   const seq = ++loadId;
+  if (atHome) gardenScroll = scrollY;
+  atHome = false;
+  keepPage = undefined;
   if (settings.open) settings.close();
   cleanup();
-  cleanup = renderCare = () => {};
+  cleanup = renderCare = showSaved = () => {};
   downloads.forEach((url) => URL.revokeObjectURL(url));
   downloads = [];
   app.replaceChildren();
@@ -1267,14 +1403,22 @@ async function route() {
       const p = data.find((item) => item.id === id);
       if (p && page === 'plant') detail(p);
       else if (p && page === 'check') diagnose(p, draft);
-      else if (p && page === 'edit') edit(p);
+      else if (p && page === 'edit') edit(p, draft);
       else if (page === 'check' && draft) {
         // The plant was removed meanwhile. The photo can still be checked on its own.
         history.replaceState(null, '', '#/check');
         held = { id: draft.id, page: '/check' };
         diagnose(undefined, draft);
       }
-      else home();
+      else {
+        // An old link or a page that doesn't exist. Show the garden at its own address.
+        if (page) {
+          if (id && ['plant', 'edit', 'check'].includes(page)) message ||= 'That plant is no longer in your garden.';
+          history.replaceState(null, '', '#/');
+        }
+        home();
+        atHome = true;
+      }
     }
   } catch {
     if (seq !== loadId) return;
@@ -1283,9 +1427,12 @@ async function route() {
     el('retry').onclick = route;
   }
   app.focus({ preventScroll: true });
-  window.scrollTo(0, 0);
+  window.scrollTo(0, atHome ? gardenScroll : 0);
 }
+// Each page sets its own scroll position.
+history.scrollRestoration = 'manual';
 window.addEventListener('hashchange', route);
+onOtherTab(() => void reread());
 for (const event of ['online', 'offline', 'focus', 'storage']) window.addEventListener(event, refresh);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) void refresh();

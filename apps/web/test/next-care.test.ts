@@ -146,7 +146,7 @@ for (const zone of [
     test('a short schedule goes straight to water', () => {
       use();
       const morning = { ...plant, interval: 1, waterings: [local(12, 20, 9)] };
-      expect(nextCare(morning, null, local(12, 20, 10))).toBe('Check the soil later today');
+      expect(nextCare(morning, null, local(12, 20, 10))).toBe('Water due tomorrow');
       // Watered after noon, the due date starts before half the interval has passed.
       const p = { ...plant, interval: 1, waterings: [local(12, 20, 15)] };
       expect(nextChange(p, null, local(12, 20, 16))).toEqual({ at: local(12, 21, 0), state: 'water' });
