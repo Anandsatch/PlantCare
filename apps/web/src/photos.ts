@@ -286,7 +286,7 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string) {
 }
 
 /** The cached shell never triggers a browser sign-in. This path always reaches the server. */
-function signInLink(keep: Options['onSignIn'], note: HTMLElement) {
+export function signInLink(keep: Options['onSignIn'], note: HTMLElement) {
   const link = element('a', 'Sign in');
   link.href = '/signin';
   link.className = 'plain';
@@ -343,6 +343,7 @@ export function mountPhotos(host: HTMLElement, options: Options) {
   let pending: AbortController | null = null;
   let preparing = false;
   let analyzed = false;
+  let matched = false;
   const camera = input(true);
   const library = input(false);
   const capture = button('Take photo', () => camera.click());
@@ -356,7 +357,7 @@ export function mountPhotos(host: HTMLElement, options: Options) {
     void check(true);
   });
   identifyNow.className = 'pc-photo-primary';
-  const run = button('Check plant health', () => check());
+  const run = button('Check plant health', () => check(true));
   run.className = 'pc-photo-primary';
   const cancel = button('Cancel check', () => {
     resetRequest();
@@ -413,7 +414,9 @@ export function mountPhotos(host: HTMLElement, options: Options) {
         ? !photo
           ? 'Upload a photo and we can identify the plant for you. Then tap “Identify plant” beside it.'
           : analyzed
-            ? 'Check the species below before you save.'
+            ? matched
+              ? 'Check the species below before you save.'
+              : 'Choose the species below, or try another photo.'
             : 'Tap “Identify plant” beside the photo. You can also choose “Identify from photo” under Species.'
         : !photo
           ? 'Show the affected area in even light. ' +
@@ -470,6 +473,7 @@ export function mountPhotos(host: HTMLElement, options: Options) {
       const file = field.files?.[0];
       field.value = '';
       if (!file) return;
+      const answered = analyzed && [...answer.childNodes];
       resetRequest();
       const current = revision;
       preparing = true;
@@ -486,6 +490,12 @@ export function mountPhotos(host: HTMLElement, options: Options) {
         feedback.textContent =
           (error instanceof PhotoError ? error.message : unreadable) +
           (photo ? ' Your previous photo is still selected.' : '');
+        // Its answer still stands, and asking again would use up the photo limit.
+        if (answered) {
+          analyzed = true;
+          if (answer === feedback) feedback.replaceChildren(element('p', feedback.textContent!), ...answered);
+          else answer.replaceChildren(...answered);
+        }
         update();
       }
     };
@@ -527,6 +537,7 @@ export function mountPhotos(host: HTMLElement, options: Options) {
         answer.append(use);
       }
       analyzed = true;
+      matched = !!match;
       if (finding.water && options.onWaterProblem) {
         const host = element('div');
         host.className = 'pc-water';

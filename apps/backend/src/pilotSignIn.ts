@@ -44,6 +44,10 @@ const PUBLIC_FILES = [
   '/icon-sprout-180.png',
   '/icon-sprout-192.png',
   '/icon-sprout-512.png',
+  // Copies of the 180 icon. A signed-out Safari can't update its saved page, which
+  // still asks for the first name. iOS tries the second when a page's icon fails.
+  '/icon-180.png',
+  '/apple-touch-icon.png',
 ];
 export function isPublicFile(req: Request): boolean {
   return (

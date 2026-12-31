@@ -54,7 +54,7 @@ test('every plant the app can save is accepted', async () => {
     // The longest species a photo match can return.
     { species: 'a'.repeat(80), label: 'É'.repeat(100) },
     { species: '7_up_plant', label: 'x' },
-    { name: 'N'.repeat(64) },
+    { name: 'N'.repeat(100) },
     // Some browsers count one emoji as one character when they limit a name.
     { name: '👩‍👩‍👧‍👦'.repeat(64) },
     { name: '<img src=x onerror=alert(1)> "&\\' },
@@ -113,7 +113,7 @@ test('ids must be UUIDs and unique', async () => {
 });
 test('every field is checked', async () => {
   const bad: Record<string, unknown[]> = {
-    name: ['', '  ', 'x'.repeat(65), 7, null, undefined, {}],
+    name: ['', '  ', 'x'.repeat(101), 7, null, undefined, {}],
     species: ['', 'Pothos', 'a b', '<b>', 'a'.repeat(81), null],
     label: ['', 'x'.repeat(101), 7, undefined],
     indoor: [undefined, 1, 'true', null],

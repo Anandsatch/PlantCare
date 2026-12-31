@@ -6,7 +6,7 @@ const { signIn } = require('./sign-in.cjs');
 
 const testId = process.env.PLANTCARE_TEST_ID;
 assert.ok(testId, 'Run the preview and tests with the same PLANTCARE_TEST_ID.');
-const base = new URL(process.env.BASE_URL || 'http://127.0.0.1:8816');
+const base = new URL(process.env.BASE_URL || 'http://127.0.0.1:8794');
 assert.ok(
   ['127.0.0.1', '[::1]', 'localhost'].includes(base.hostname) &&
     ['http:', 'https:'].includes(base.protocol) &&

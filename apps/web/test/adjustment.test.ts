@@ -181,3 +181,13 @@ test('a backup keeps the moved date and refuses a broken one', async () => {
   for (const broken of [text.replace('"overwatering"', '"rain"'), text.replace(/"until":\d+/, '"until":1')])
     expect(parseBackup(new Blob([broken]))).rejects.toThrow('damaged');
 });
+
+test('a move within the same day is no move', () => {
+  const at = +new Date(2026, 11, 31, 9);
+  const day = 86_400_000;
+  // The next look is already planned for Jan 9, earlier in the day.
+  const p = { id: 'a', name: 'Ivy', species: 'pothos', label: 'Pothos', indoor: true, interval: null, photo: null, waterings: [],
+    adjustment: { cause: 'overwatering' as const, at: at - 1000, until: at + 9 * day - 1000 } };
+  expect(adjust(p, { cause: 'overwatering', days: 9 }, null, at)).toBe(p);
+  expect(adjust(p, { cause: 'overwatering', days: 10 }, null, at).adjustment?.until).toBe(at + 10 * day);
+});

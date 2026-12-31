@@ -47,7 +47,7 @@ async function run() {
         ink.fillRect(0, height - 40, width, 40);
         return (await new Promise((done) => canvas.toBlob(done, 'image/jpeg'))).arrayBuffer();
       };
-      const photos = [await draw(768, 1024), await draw(1024, 500), null];
+      const photos = [await draw(768, 1024), await draw(1024, 500), null, await draw(768, 1024)];
       await new Promise((resolve) => {
         const open = indexedDB.open('plantcare-web', 1);
         open.onsuccess = () => {
@@ -60,7 +60,7 @@ async function run() {
           tx.oncomplete = () => (open.result.close(), resolve());
         };
       });
-    }, [id(1), id(2), id(3)]);
+    }, [id(1), id(2), id(3), id(4)]);
     const visit = async (n) => {
       await page.goto(base.origin + '/#/plant/' + id(n));
       await page.locator('#water').waitFor();
@@ -104,6 +104,45 @@ async function run() {
     await page.touchscreen.tap(195, 835);
     await viewer.waitFor({ state: 'hidden' });
     assert.ok(page.url().endsWith(id(1)));
+
+    // Another tab changes the photo and name while this one shows it. Then the photo is taken away.
+    const other = await context.newPage();
+    await other.goto(base.origin);
+    const change = (from, name) =>
+      other.evaluate(
+        ([from, to, name]) =>
+          new Promise((resolve) => {
+            const open = indexedDB.open('plantcare-web', 1);
+            open.onsuccess = () => {
+              const tx = open.result.transaction('plants', 'readwrite');
+              const plants = tx.objectStore('plants');
+              plants.get(from).onsuccess = ({ target: { result: source } }) =>
+                (plants.get(to).onsuccess = ({ target: { result: old } }) => plants.put({ ...old, name, photo: source.photo }));
+              tx.oncomplete = () => (open.result.close(), resolve());
+            };
+          }),
+        [id(from), id(1), name],
+      );
+    const refresh = () => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await open.tap();
+    await whole();
+    await change(2, 'Olga');
+    await refresh();
+    const renamed = page.getByRole('dialog', { name: 'Photo of Olga' });
+    await renamed.waitFor();
+    await page.waitForFunction(() => document.querySelector('#fullPhoto img').naturalWidth === 1024);
+    await renamed.getByRole('button', { name: 'Close' }).tap();
+    await page.getByRole('button', { name: 'View full photo of Olga' }).tap();
+    await renamed.waitFor();
+    await change(3, 'Olga');
+    await refresh();
+    await renamed.waitFor({ state: 'hidden' });
+    await page.locator('.portrait img.specimen').waitFor();
+    assert.equal(await page.locator('.portrait button').count(), 0);
+    await change(4, '<b>Orla</b>');
+    await refresh();
+    await open.waitFor();
+    await other.close();
 
     // Leaving with the photo open leaves nothing over the next page.
     await open.tap();

@@ -138,7 +138,8 @@ async function run() {
     await page.locator('.back').click();
     await page.locator('#settled .row').waitFor();
     await page.locator('.row a').click();
-    await page.getByText('Undo soil check').click();
+    // The check before it isn't known after leaving the page.
+    await page.getByText('Remove soil check').click();
     await ask.click();
     await answer(/^Wet/).click();
     await page.getByText(/You found wet soil.*make sure the pot drains/).waitFor();

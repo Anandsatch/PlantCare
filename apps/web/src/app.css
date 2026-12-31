@@ -383,6 +383,13 @@ main > section .plants {
   background: var(--accent);
   font-size: 0.94rem;
 }
+#undo span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+#undo button {
+  flex-shrink: 0;
+}
 .species {
   font-size: 0.94rem;
   display: block;
@@ -400,6 +407,7 @@ main > section .plants {
   font-size: 0.7rem;
   font-weight: 600;
   letter-spacing: 0.055em;
+  text-align: left;
   text-transform: uppercase;
   border: 1px solid var(--tone);
   border-radius: 12px;
@@ -503,6 +511,7 @@ button.chip {
 }
 .plant-form {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.1rem;
 }
 .plant-form > label,
@@ -522,6 +531,23 @@ select {
   color: inherit;
   background: var(--paper);
   margin-top: 0.4rem;
+}
+select {
+  /* Safari ignores the padding and height of a native menu. Draw the arrow here instead. */
+  -webkit-appearance: none;
+  appearance: none;
+  min-height: 46px;
+  padding-right: 2.6rem;
+  /* Or a long species label widens the page in Safari. */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%),
+    linear-gradient(-45deg, transparent 50%, currentColor 50%);
+  background-position:
+    right 1.35rem center,
+    right 1rem center;
+  background-size: 0.35rem 0.35rem;
+  background-repeat: no-repeat;
 }
 fieldset,
 legend {
@@ -645,9 +671,12 @@ input[type='radio'] {
   gap: 0.75rem;
   font-size: 0.78rem;
 }
-.today span {
+#week span {
+  border-bottom: 3px solid transparent;
+}
+#week .today span {
   font-weight: 600;
-  border-bottom: 3px solid var(--ink);
+  border-color: var(--ink);
 }
 #water {
   width: 100%;
@@ -727,6 +756,10 @@ dialog {
 }
 dialog .bar {
   margin-bottom: 1rem;
+}
+dialog .bar .plain {
+  min-width: 44px;
+  justify-content: end;
 }
 dialog::backdrop {
   background: #0f1a1280;
