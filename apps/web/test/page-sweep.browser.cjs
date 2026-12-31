@@ -241,6 +241,15 @@ const checks = {
     assert.ok(await page.locator('#day').isVisible());
     assert.notEqual(await page.locator('.portrait img').getAttribute('src'), before);
   },
+  async 'a save here also shows what another tab changed'({ page }) {
+    await store(page, [plant(1)]);
+    await go(page, '#/plant/' + id(1), '#water');
+    // Saved by another tab, before this one has heard of it.
+    await store(page, [plant(1, { name: 'Renamed', checks: [{ at: +NOW - DAY, heading: 'Possible cause · Mites', detail: 'Seen.' }] })]);
+    await page.locator('#water').click();
+    await page.getByRole('heading', { name: 'Renamed' }).waitFor();
+    await text(page, 'Possible cause · Mites');
+  },
   async 'a restored edit keeps changes from another tab'({ page }) {
     await page.evaluate(() =>
       localStorage.setItem('plantcare.garden-location.v1', JSON.stringify({ lat: 40, lon: -74, label: 'Home' })));
@@ -387,8 +396,10 @@ async function run() {
   const engine = process.env.ENGINE === 'webkit' ? 'webkit' : 'chrome';
   const browser = engine === 'webkit' ? await webkit.launch() : await chromium.launch({ channel: 'chrome' });
   const failed = [];
+  let total = 0;
   try {
     const queue = Object.entries(checks).filter(([name]) => !process.env.ONLY || name.includes(process.env.ONLY));
+    total = queue.length;
     // Each check has its own profile, so a few can run at once.
     const worker = async () => {
       for (let next; (next = queue.shift()); ) {
@@ -422,7 +433,7 @@ async function run() {
     await browser.close();
   }
   if (failed.length) process.exitCode = 1;
-  else console.log('PASS · ' + Object.keys(checks).length + ' page checks in ' + engine);
+  else console.log('PASS · ' + total + ' page checks in ' + engine);
 }
 run().catch((error) => {
   console.error(error);

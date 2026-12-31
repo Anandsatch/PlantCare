@@ -488,6 +488,7 @@ function home() {
     if (busy) return;
     plants = saved;
     if (!saved.length) {
+      rows.forEach(releasePhoto);
       cleanup();
       showSaved = renderCare = () => {};
       return home();
@@ -1022,6 +1023,19 @@ function detail(initial: Plant) {
     app.querySelector('.detail .species')!.textContent =
       (p.name === p.label ? '' : p.label + ' · ') + (p.indoor ? 'Indoors' : 'Outdoors');
   }
+  let drawn = p;
+  /** A save here can also bring in another tab's changes. Update in place, so an open form keeps what was entered. */
+  function drawPlant() {
+    const before = drawn;
+    drawn = p;
+    if (p.name !== before.name) showName();
+    if (!samePhoto(p.photo, before.photo)) {
+      const portrait = app.querySelector('.portrait')!;
+      releasePhoto(portrait);
+      portrait.innerHTML = photo(p);
+    }
+    if (JSON.stringify(p.checks) !== JSON.stringify(before.checks)) drawChecks();
+  }
   const drawChecks = () =>
     showChecks(el('checks'), p, (saved) => {
       p = saved;
@@ -1038,19 +1052,12 @@ function detail(initial: Plant) {
     if (text(next) === text(p) && samePhoto(next.photo, p.photo)) return;
     const before = p;
     p = next;
-    // In place, so an open form keeps what was entered.
-    if (next.name !== before.name) showName();
-    const portrait = app.querySelector('.portrait')!;
-    if (!samePhoto(next.photo, before.photo)) {
-      releasePhoto(portrait);
-      portrait.innerHTML = photo(next);
-    }
-    if (JSON.stringify(next.checks) !== JSON.stringify(before.checks)) drawChecks();
     if (next.soilCheck?.at !== before.soilCheck?.at) showSoil('closed');
     renderCare();
   };
   renderCare = () => {
     expire();
+    if (drawn !== p) drawPlant();
     const state = status(p, getWeather());
     const check = activeSoilCheck(p);
     const moved = activeAdjustment(p);
