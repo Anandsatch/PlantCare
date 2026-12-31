@@ -43,7 +43,9 @@ async function publicIcons(browser) {
   await page.goto(base.origin + '/');
   const icon = await page.locator('link[rel="apple-touch-icon"]').getAttribute('href');
   const manifest = await (await context.request.get(base.origin + '/manifest.webmanifest')).json();
-  for (const path of [icon, ...manifest.icons.map((entry) => entry.src)]) {
+  // Safari can keep an old page that asks for the first name, then tries the second.
+  const names = ['/icon-180.png', '/apple-touch-icon.png'];
+  for (const path of [icon, ...names, ...manifest.icons.map((entry) => entry.src)]) {
     const res = await context.request.get(base.origin + path);
     assert.equal(res.status(), 200, path);
     assert.equal(res.headers()['content-type'], 'image/png', path);
