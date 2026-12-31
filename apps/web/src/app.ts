@@ -735,7 +735,13 @@ function detail(initial: Plant) {
   app.innerHTML =
     back() +
     '<section class="detail"><div class="portrait">' +
-    photo(p) +
+    (p.photo
+      ? '<button type="button" id="openPhoto" aria-haspopup="dialog" aria-label="View full photo of ' +
+        escaped(p.name) +
+        '">' +
+        photo(p) +
+        '</button>'
+      : photo(p)) +
     '</div><div><div class="bar"><h1>' +
     escaped(p.name) +
     '</h1><a class="plain" href="#/edit/' +
@@ -762,8 +768,24 @@ function detail(initial: Plant) {
     p.id +
     '">' +
     camera +
-    ' Check plant health <span>›</span></a><div id="remove" class="remove"></div>';
+    ' Check plant health <span>›</span></a><div id="remove" class="remove"></div>' +
+    (p.photo
+      ? '<dialog id="fullPhoto" aria-label="Photo of ' +
+        escaped(p.name) +
+        '"><button type="button" class="plain">Close</button><img alt=""></dialog>'
+      : '');
   mountRemove(el('remove'), () => p);
+  if (p.photo) {
+    const open = el<HTMLButtonElement>('openPhoto');
+    const viewer = el<HTMLDialogElement>('fullPhoto');
+    const full = viewer.querySelector('img')!;
+    full.src = open.querySelector('img')!.src;
+    open.onclick = () => viewer.showModal();
+    // A tap on the photo itself keeps it open, so pinching to zoom can't close it.
+    viewer.onclick = (event) => {
+      if (event.target !== full) viewer.close();
+    };
+  }
   el('location').onclick = openWeather;
   const button = el<HTMLButtonElement>('water');
   const past = el<HTMLDetailsElement>('past');
