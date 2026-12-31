@@ -217,6 +217,15 @@ function photo(plant: Plant) {
   downloads.push(url);
   return '<img alt="" src="' + url + '">';
 }
+/** The photo on the plant page is cropped. It opens in full. */
+const portrait = (plant: Plant) =>
+  plant.photo
+    ? '<button type="button" id="openPhoto" aria-haspopup="dialog" aria-label="View full photo of ' +
+      escaped(plant.name) +
+      '">' +
+      photo(plant) +
+      '</button>'
+    : photo(plant);
 const lateLabel = (days: number) => days + (days === 1 ? ' day late' : ' days late');
 /** `buttons` lists the states whose label can be tapped. */
 function care(plant: Plant, buttons: (keyof typeof signs)[] = []) {
@@ -870,7 +879,7 @@ function detail(initial: Plant) {
   app.innerHTML =
     back() +
     '<section class="detail"><div class="portrait">' +
-    photo(p) +
+    portrait(p) +
     '</div><div><div class="bar"><h1>' +
     escaped(p.name) +
     '</h1><a class="plain" href="#/edit/' +
@@ -899,8 +908,24 @@ function detail(initial: Plant) {
     p.id +
     '">' +
     camera +
-    ' Check plant health <span>›</span></a><div id="remove" class="remove"></div>';
+    ' Check plant health <span>›</span></a><div id="remove" class="remove"></div>' +
+    '<dialog id="fullPhoto" aria-label="Photo of ' +
+    escaped(p.name) +
+    '"><button type="button" class="plain">Close</button><img alt=""></dialog>';
   mountRemove(el('remove'), () => p);
+  const frame = app.querySelector<HTMLElement>('.portrait')!;
+  const viewer = el<HTMLDialogElement>('fullPhoto');
+  const full = viewer.querySelector('img')!;
+  frame.onclick = (event) => {
+    const small = (event.target as Element).closest('button')?.querySelector('img');
+    if (!small) return;
+    full.src = small.src;
+    viewer.showModal();
+  };
+  // A tap on the photo itself keeps it open, so pinching to zoom can't close it.
+  viewer.onclick = (event) => {
+    if (event.target !== full) viewer.close();
+  };
   app.querySelector<HTMLElement>('.detail .bar a')!.onclick = (event) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey) return;
     event.preventDefault();
@@ -1020,6 +1045,8 @@ function detail(initial: Plant) {
     document.title = p.name + ' · PlantCare';
     app.querySelector('.detail h1')!.textContent = p.name;
     app.querySelector('.detail .bar a')!.setAttribute('aria-label', 'Edit ' + p.name);
+    frame.querySelector('button')?.setAttribute('aria-label', 'View full photo of ' + p.name);
+    viewer.setAttribute('aria-label', 'Photo of ' + p.name);
     app.querySelector('.detail .species')!.textContent =
       (p.name === p.label ? '' : p.label + ' · ') + (p.indoor ? 'Indoors' : 'Outdoors');
   }
@@ -1030,9 +1057,10 @@ function detail(initial: Plant) {
     drawn = p;
     if (p.name !== before.name) showName();
     if (!samePhoto(p.photo, before.photo)) {
-      const portrait = app.querySelector('.portrait')!;
-      releasePhoto(portrait);
-      portrait.innerHTML = photo(p);
+      releasePhoto(frame);
+      frame.innerHTML = portrait(p);
+      if (!p.photo) viewer.close();
+      else if (viewer.open) full.src = frame.querySelector('img')!.src;
     }
     if (JSON.stringify(p.checks) !== JSON.stringify(before.checks)) drawChecks();
   }
