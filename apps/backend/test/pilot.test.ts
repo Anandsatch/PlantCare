@@ -67,6 +67,10 @@ describe('Private web pilot', () => {
     for (const path of [
       '/',
       '/sw.js',
+      '/app.js',
+      '/mark.svg',
+      '/icon-sprout-180.png/',
+      '/icon-sprout-999.png',
       '/health',
       '/api/identify',
       '/api/diagnose',
@@ -99,6 +103,29 @@ describe('Private web pilot', () => {
       "connect-src 'self' https://api.zippopotam.us https://geocoding-api.open-meteo.com",
     );
     expect(await (await request('/health')).json()).toMatchObject({ ok: true });
+  });
+
+  // iOS fetches Home Screen icons without the session cookie and shows a letter if refused.
+  it('serves only the icons and manifest without signing in', async () => {
+    const { request, env, asset } = fixtures();
+    const open = [
+      '/manifest.webmanifest',
+      '/icon-sprout-180.png',
+      '/icon-sprout-192.png',
+      '/icon-sprout-512.png',
+    ];
+    for (const path of open) {
+      const res = await request(path, {});
+      expect(res.status).toBe(200);
+      expect(await res.text()).toBe('shell');
+      expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
+    }
+    expect(asset).toHaveBeenCalledTimes(open.length);
+    const post = new Request(origin + open[0], { method: 'POST' });
+    expect((await app.fetch(post, env)).status).toBe(401);
+    env.PILOT_PASSWORD = '';
+    expect((await request(open[0], {})).status).toBe(503);
+    expect(asset).toHaveBeenCalledTimes(open.length);
   });
 
   it('returns to the app from the sign-in path once signed in', async () => {
@@ -135,7 +162,10 @@ describe('Private web pilot', () => {
         expect(res.headers.get('WWW-Authenticate')).toBeNull();
         expect(res.headers.get('Content-Type')).toContain('text/html');
         expect(res.headers.get('Cache-Control')).toContain('no-store');
-        expect(await res.text()).toContain('<form method="post" action="/signin">');
+        const html = await res.text();
+        expect(html).toContain('<form method="post" action="/signin">');
+        expect(html).toContain('<link rel="apple-touch-icon" href="/icon-sprout-180.png" />');
+        expect(html).toContain('<link rel="manifest" href="/manifest.webmanifest" />');
       }
       expect(asset).not.toHaveBeenCalled();
     });

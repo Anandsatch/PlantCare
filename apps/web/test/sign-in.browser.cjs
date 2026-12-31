@@ -36,6 +36,23 @@ async function endedSession(browser) {
   await context.close();
 }
 
+// Phones fetch the Home Screen icon without a session. Nothing else may load that way.
+async function publicIcons(browser) {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto(base.origin + '/');
+  const icon = await page.locator('link[rel="apple-touch-icon"]').getAttribute('href');
+  const manifest = await (await context.request.get(base.origin + '/manifest.webmanifest')).json();
+  for (const path of [icon, ...manifest.icons.map((entry) => entry.src)]) {
+    const res = await context.request.get(base.origin + path);
+    assert.equal(res.status(), 200, path);
+    assert.equal(res.headers()['content-type'], 'image/png', path);
+  }
+  for (const path of ['/app.js', '/sw.js', '/mark.svg', '/health', '/index.html'])
+    assert.equal((await context.request.get(base.origin + path)).status(), 401, path);
+  await context.close();
+}
+
 async function run() {
   const browser =
     process.env.ENGINE === 'webkit'
@@ -128,6 +145,7 @@ async function run() {
     await page.getByText('That password didn’t work').waitFor();
     await submit(page, password);
     await page.getByRole('heading', { name: 'My garden' }).waitFor();
+    await publicIcons(browser);
     await endedSession(browser);
 
     // Everything comes back after signing in, and the photo still works.
