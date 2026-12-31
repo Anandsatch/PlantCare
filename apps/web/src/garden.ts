@@ -298,6 +298,10 @@ export const onOtherTab = (listen: () => void) => {
   return () => channel().removeEventListener('message', listen);
 };
 
+let writes = 0;
+/** Goes up with every change saved in this tab, so a read that started before one can be told apart. */
+export const writeCount = () => writes;
+
 async function transaction<T>(
   mode: IDBTransactionMode,
   task: (store: IDBObjectStore, result: (value: T) => void, gone: () => void) => void,
@@ -309,7 +313,10 @@ async function transaction<T>(
       let value: T;
       let missing = false;
       tx.oncomplete = () => {
-        if (mode === 'readwrite') channel().postMessage(null);
+        if (mode === 'readwrite') {
+          writes++;
+          channel().postMessage(null);
+        }
         resolve(value);
       };
       tx.onabort = () => reject(missing ? new PlantGone() : tx.error || new Error('Garden write aborted'));
@@ -461,7 +468,8 @@ export const saveSoilAnswer = (id: string, feel: SoilFeel) =>
   update(
     id,
     (p) => answerSoil(p, feel, Date.now()),
-    (_, plant) => plant,
+    // What it replaced, which another tab may have saved.
+    (before, plant) => ({ plant, replaced: before.soilCheck }),
   );
 export const saveCheck = (id: string, check: HealthCheck) =>
   update(

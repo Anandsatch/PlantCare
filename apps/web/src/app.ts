@@ -38,6 +38,7 @@ import {
   wateringDay,
   week,
   withLastWatering,
+  writeCount,
   yesterday,
   type Adjustment,
   type Change,
@@ -165,13 +166,32 @@ function displayWeather() {
   weatherButton.querySelector('span')!.textContent = gardenLabel() || 'Garden weather';
   renderCare();
 }
+let reading = false;
+let again = false;
+/** One read at a time, and another if something changed meanwhile, so the newest garden is shown last. */
 async function reread() {
-  const page = showSaved;
-  const known = plants;
-  const saved = await readGarden().catch(() => null);
-  // A change made here meanwhile is newer than what was read.
-  if (saved && page === showSaved && known === plants) page(saved);
+  again = true;
+  if (reading) return;
+  reading = true;
+  while (again) {
+    again = false;
+    const page = showSaved;
+    const known = writeCount();
+    const saved = await readGarden().catch(() => null);
+    if (page !== showSaved || known !== writeCount()) again = true;
+    else if (saved) page(saved);
+  }
+  reading = false;
 }
+const samePhoto = (a: ArrayBuffer | null, b: ArrayBuffer | null) => {
+  if (!a || !b || a.byteLength !== b.byteLength) return a === b;
+  const other = new Uint8Array(b);
+  return new Uint8Array(a).every((byte, i) => byte === other[i]);
+};
+const releasePhoto = (host: Element) => {
+  const src = host.querySelector('img')?.src;
+  if (src?.startsWith('blob:')) URL.revokeObjectURL(src);
+};
 async function refresh() {
   notice();
   void reread();
@@ -307,6 +327,11 @@ function home() {
       '<a class="primary" href="#/add">＋ Add a plant</a></div></div>' +
       checkLink +
       backupLink;
+    showSaved = (saved) => {
+      if (!saved.length) return;
+      plants = saved;
+      home();
+    };
     return;
   }
   app.innerHTML =
@@ -320,12 +345,12 @@ function home() {
   const sections = { water: el('watering'), check_soil: el('checking'), skip: el('settled') };
   const toast = el('undo');
   const sheet = el<HTMLDialogElement>('sheet');
-  const looks = (p: Plant) => [p.name, p.photo?.byteLength].join();
+  const drawn = new Map<string, Plant>();
   function drawRow(p: Plant) {
     const row = document.createElement('div');
     row.className = 'row';
     row.dataset.id = p.id;
-    row.dataset.looks = looks(p);
+    drawn.set(p.id, p);
     row.innerHTML =
       photo(p) +
       '<div><h3><a href="#/plant/' +
@@ -397,6 +422,8 @@ function home() {
       else say(message);
     } finally {
       busy = false;
+      // Another tab's change may have been skipped meanwhile.
+      void reread();
     }
   }
   const markWatered = (ids: string[]) =>
@@ -468,12 +495,15 @@ function home() {
     const ids = new Set(saved.map(({ id }) => id));
     for (const [id, row] of rows)
       if (!ids.has(id)) {
+        releasePhoto(row);
         row.remove();
         rows.delete(id);
       }
     for (const p of saved) {
       const row = rows.get(p.id);
-      if (row?.dataset.looks === looks(p)) continue;
+      const old = drawn.get(p.id);
+      if (row && old && old.name === p.name && samePhoto(old.photo, p.photo)) continue;
+      if (row) releasePhoto(row);
       row?.remove();
       rows.set(p.id, drawRow(p));
       order = '';
@@ -765,12 +795,23 @@ function edit(p: Plant, draft?: Draft) {
   own.checked = p.interval !== null;
   interval.value = String(p.interval ?? base ?? '');
   if (draft?.edit) {
-    name.value = draft.edit.name;
-    own.checked = draft.edit.own;
-    interval.value = draft.edit.days;
+    const { name: typed, schedule } = draft.edit;
+    if (typed !== undefined) name.value = typed;
+    if (schedule) {
+      own.checked = schedule.own;
+      if (!schedule.own) el<HTMLInputElement>('automatic').checked = true;
+      interval.value = schedule.days;
+    }
   }
   keepPage = async (stillHere) => {
-    const edit = { name: name.value, own: own.checked, days: interval.value, newPhoto: changedPhoto !== undefined };
+    // Only what changed here, so a change made in another tab stays.
+    const edit = {
+      ...(name.value !== p.name && { name: name.value }),
+      ...((own.checked ? interval.valueAsNumber : null) !== p.interval && {
+        schedule: { own: own.checked, days: interval.value },
+      }),
+      newPhoto: changedPhoto !== undefined,
+    };
     return keepDraft({ page: '/edit/' + p.id, photo: changedPhoto ? await changedPhoto.arrayBuffer() : null, edit }, stillHere);
   };
   form.oninput = () => {
@@ -929,6 +970,7 @@ function detail(initial: Plant) {
       else el('advice').textContent = message;
     } finally {
       savingSoil = false;
+      void reread();
     }
   }
   verdict.onclick = async (event) => {
@@ -958,13 +1000,12 @@ function detail(initial: Plant) {
   soil.onclick = async (event) => {
     const { feel, act } = (event.target as Element).closest<HTMLElement>('button')?.dataset ?? {};
     if (feel) {
-      const before = p.soilCheck;
-      await changeSoil(() => saveSoilAnswer(p.id, feel as SoilFeel));
-      if (p.soilCheck !== before) {
-        previousCheck = before;
-        ownCheck = p.soilCheck?.at;
-        renderCare();
-      }
+      await changeSoil(async () => {
+        const { plant, replaced } = await saveSoilAnswer(p.id, feel as SoilFeel);
+        previousCheck = replaced;
+        ownCheck = plant.soilCheck?.at;
+        return plant;
+      });
     } else if (act === 'later') {
       showSoil('closed');
       renderCare();
@@ -974,6 +1015,13 @@ function detail(initial: Plant) {
       if (error) error.textContent = 'Couldn’t log this watering. Check storage and try again.';
     }
   };
+  function showName() {
+    document.title = p.name + ' · PlantCare';
+    app.querySelector('.detail h1')!.textContent = p.name;
+    app.querySelector('.detail .bar a')!.setAttribute('aria-label', 'Edit ' + p.name);
+    app.querySelector('.detail .species')!.textContent =
+      (p.name === p.label ? '' : p.label + ' · ') + (p.indoor ? 'Indoors' : 'Outdoors');
+  }
   const drawChecks = () =>
     showChecks(el('checks'), p, (saved) => {
       p = saved;
@@ -986,11 +1034,17 @@ function detail(initial: Plant) {
       return location.replace('#/');
     }
     if (savingSoil || button.disabled) return;
-    const text = (plant: Plant) => JSON.stringify({ ...plant, photo: plant.photo?.byteLength });
-    if (text(next) === text(p)) return;
+    const text = (plant: Plant) => JSON.stringify({ ...plant, photo: null });
+    if (text(next) === text(p) && samePhoto(next.photo, p.photo)) return;
     const before = p;
     p = next;
-    if (next.name !== before.name || next.photo?.byteLength !== before.photo?.byteLength) return detail(next);
+    // In place, so an open form keeps what was entered.
+    if (next.name !== before.name) showName();
+    const portrait = app.querySelector('.portrait')!;
+    if (!samePhoto(next.photo, before.photo)) {
+      releasePhoto(portrait);
+      portrait.innerHTML = photo(next);
+    }
     if (JSON.stringify(next.checks) !== JSON.stringify(before.checks)) drawChecks();
     if (next.soilCheck?.at !== before.soilCheck?.at) showSoil('closed');
     renderCare();
@@ -1089,6 +1143,7 @@ function detail(initial: Plant) {
       return false;
     } finally {
       button.disabled = saveDay.disabled = day.disabled = false;
+      void reread();
     }
   }
 }
@@ -1296,7 +1351,7 @@ async function saveProblem(id: string, result: HealthCheck, problem: WaterProble
       if (!feel || busy) return;
       busy = true;
       try {
-        const p = await saveSoilAnswer(id, feel);
+        const { plant: p } = await saveSoilAnswer(id, feel);
         const check = activeSoilCheck(p);
         // The answer replaces the older one.
         host.querySelector('.moved')?.remove();

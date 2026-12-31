@@ -38,6 +38,13 @@ const go = async (page, hash, ready) => {
 const text = (page, value) => page.getByText(value).first().waitFor();
 const fits = async (page, what) =>
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), what + ' scrolls sideways');
+/** Opening fills in yesterday a moment later, and clears the last message. */
+const openPast = async (page) => {
+  await page.getByText('Log a past watering').click();
+  await page.waitForFunction(
+    () => document.querySelector('#day').value && !document.querySelector('#feedback').textContent,
+  );
+};
 const picture = async (page) => ({
   name: 'plant.jpg',
   mimeType: 'image/jpeg',
@@ -165,6 +172,92 @@ const checks = {
     await page.reload();
     await page.getByText('Remove soil check').waitFor();
   },
+  async 'Undo brings back a soil check from another tab'({ page }) {
+    await store(page, [plant(1)]);
+    await go(page, '#/plant/' + id(1), '#water');
+    await page.locator('#soilFirst').click();
+    // Saved by another tab, before this one has heard of it.
+    await store(page, [plant(1, { soilCheck: { feel: 'damp', at: +NOW - 1000 } })]);
+    await page.getByRole('button', { name: /^Wet/ }).click();
+    await page.getByText('Undo soil check').click();
+    await text(page, 'You found damp soil');
+  },
+  async 'an empty garden shows plants from another tab, and the last change wins'({ page, context }) {
+    const other = await context.newPage();
+    await other.goto(base.href + '#/add');
+    await other.selectOption('#species', 'pothos');
+    await other.locator('#save').click();
+    await page.locator('.row').waitFor();
+    // A burst of changes, each announced as the app does.
+    await other.evaluate(async () => {
+      const channel = new BroadcastChannel('plantcare-garden');
+      for (let i = 1; i <= 12; i++) {
+        await new Promise((resolve) => {
+          const open = indexedDB.open('plantcare-web', 1);
+          open.onsuccess = () => {
+            const tx = open.result.transaction('plants', 'readwrite');
+            const plants = tx.objectStore('plants');
+            plants.getAll().onsuccess = (event) => plants.put({ ...event.target.result[0], name: 'Name ' + i });
+            tx.oncomplete = () => (open.result.close(), resolve());
+          };
+        });
+        channel.postMessage(null);
+      }
+    });
+    await page.getByRole('link', { name: 'Name 12' }).waitFor();
+  },
+  async 'a rename and new photo elsewhere leave an open form alone'({ page, context }) {
+    const photo = [...(await picture(page)).buffer];
+    const put = (page, change) =>
+      page.evaluate(
+        ([p, bytes]) =>
+          new Promise((resolve) => {
+            const open = indexedDB.open('plantcare-web', 1);
+            open.onsuccess = () => {
+              const tx = open.result.transaction('plants', 'readwrite');
+              tx.objectStore('plants').put({ ...p, photo: new Uint8Array(bytes).buffer });
+              tx.oncomplete = () => {
+                open.result.close();
+                new BroadcastChannel('plantcare-garden').postMessage(null);
+                resolve();
+              };
+            };
+          }),
+        change,
+      );
+    await put(page, [plant(1), photo]);
+    await go(page, '#/plant/' + id(1), '#water');
+    await openPast(page);
+    await page.fill('#day', '2026-12-11');
+    const before = await page.locator('.portrait img').getAttribute('src');
+    const other = await context.newPage();
+    await other.goto(base.href);
+    // The same size, with other contents.
+    const changed = [...photo];
+    changed[changed.length - 3] ^= 1;
+    await put(other, [plant(1, { name: 'Renamed' }), changed]);
+    await page.getByRole('heading', { name: 'Renamed' }).waitFor();
+    assert.equal(await page.inputValue('#day'), '2026-12-11');
+    assert.ok(await page.locator('#day').isVisible());
+    assert.notEqual(await page.locator('.portrait img').getAttribute('src'), before);
+  },
+  async 'a restored edit keeps changes from another tab'({ page }) {
+    await page.evaluate(() =>
+      localStorage.setItem('plantcare.garden-location.v1', JSON.stringify({ lat: 40, lon: -74, label: 'Home' })));
+    await reply(page, 'weather', 401, { ok: false });
+    await store(page, [plant(1)]);
+    await page.reload();
+    await go(page, '#/edit/' + id(1), '#edit');
+    await page.fill('#name', 'Mine');
+    await store(page, [plant(1, { interval: 21 })]);
+    await page.locator('#weather').click();
+    await page.locator('#settings').getByRole('link', { name: 'Sign in' }).click();
+    await text(page, 'Welcome back. We kept what you entered.');
+    await page.locator('#save').click();
+    await page.getByRole('heading', { name: 'Mine' }).waitFor();
+    const [saved] = await store(page);
+    assert.deepEqual([saved.name, saved.interval], ['Mine', 21]);
+  },
   async 'a backup holds what another tab just saved'({ page, context }) {
     await store(page, [plant(1)]);
     await go(page, '#/backup', '.backup-page');
@@ -178,13 +271,13 @@ const checks = {
   async 'yesterday is accepted after midnight'({ page }) {
     await store(page, [plant(1)]);
     await go(page, '#/plant/' + id(1), '#water');
-    await page.getByText('Log a past watering').click();
+    await openPast(page);
     await page.clock.setFixedTime(new Date('2026-12-17T01:00:00-05:00'));
     await page.fill('#day', '2026-12-16');
     await page.locator('#saveDay').click();
     await text(page, 'Watering saved for Dec 16.');
     // An old date names its year, so a slip shows.
-    await page.getByText('Log a past watering').click();
+    await openPast(page);
     await page.fill('#day', '2016-12-10');
     await page.locator('#saveDay').click();
     await text(page, 'Watering saved for Dec 10, 2016.');
