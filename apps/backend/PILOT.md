@@ -39,6 +39,8 @@ so use synthetic locations. Run the tests for mocked success and error paths.
   iOS fetches icons without the session cookie. They hold only the app's name, colors
   and artwork. `PUBLIC_FILES` in `src/pilotSignIn.ts` lists them. Everything else needs
   a sign-in. When the artwork changes, rename the icon files, because iOS keeps old copies.
+  The build also copies the 180 icon to `/icon-180.png` and `/apple-touch-icon.png`. A signed-out
+  Safari can't update its saved page, so it may still ask for the old name. Keep both copies current.
 - The Worker accepts GET `/health` and GET `/api/weather?lat=…&lon=…`.
   GET `/signin` shows the sign-in form, or returns to the app if already signed
   in. The offline shell uses it because its cached pages cannot show the form.

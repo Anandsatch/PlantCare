@@ -113,6 +113,8 @@ describe('Private web pilot', () => {
       '/icon-sprout-180.png',
       '/icon-sprout-192.png',
       '/icon-sprout-512.png',
+      '/icon-180.png',
+      '/apple-touch-icon.png',
     ];
     for (const path of open) {
       const res = await request(path, {});

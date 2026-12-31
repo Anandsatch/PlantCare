@@ -19,7 +19,9 @@ const assets = [
   'icon-sprout-192.png',
   'icon-sprout-512.png',
 ];
-const outputs = new Set([...assets, 'app.js', 'app.css', 'sw.js']);
+// Older saved pages and iOS ask for the Home Screen icon by these names.
+const iconCopies = ['icon-180.png', 'apple-touch-icon.png'];
+const outputs = new Set([...assets, ...iconCopies, 'app.js', 'app.css', 'sw.js']);
 for (const family of ['Fraunces', 'Inter']) {
   outputs.add(family + '-LICENSE.txt');
   for (const weight of ['400Regular', '600SemiBold']) outputs.add(family + '_' + weight + '.ttf');
@@ -29,6 +31,7 @@ for (const name of await readdir('dist')) {
     throw new Error('Unexpected file in web dist. Check before packaging: ' + name);
 }
 for (const name of assets) await emit(name, Bun.file('public/' + name));
+for (const name of iconCopies) await copyFile('public/icon-sprout-180.png', 'dist/' + name);
 await emit('app.js', result.outputs[0]);
 const css = await Promise.all(
   ['app', 'weather', 'photos', 'backup'].map((name) => readFile('src/' + name + '.css', 'utf8')),
