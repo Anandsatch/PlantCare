@@ -1,6 +1,6 @@
 # Shared garden
 
-Status: PROPOSED, 2026-12-31. Nothing here is built.
+Status: IN PROGRESS. Approved 2026-12-31. Step 1 is built.
 
 ## Why
 
@@ -123,7 +123,7 @@ Steps 1 and 4 both touch removal. Until step 4, removing a plant only affects th
 - A practice run of restoring the server to an earlier point.
 - On the iPhone: Safari and the Home Screen app show the same garden, then again after Airplane Mode changes in both.
 
-## Decisions for the owner
+## Decisions
 
-1. Is it fine to store plant photos and history in the Cloudflare account?
-2. Is it fine that the garden's location stays on each device?
+- Plant photos and history are stored in the owner's Cloudflare account. An automatic backup to Google Drive may follow later.
+- Open: whether the garden's location should stay on each device. The plan assumes it does.

@@ -665,6 +665,9 @@ input[type='radio'] {
 .remove p {
   outline: none;
 }
+#remove {
+  margin-top: 1rem;
+}
 #checks article + details,
 #checks article + article {
   margin-top: 1.1rem;

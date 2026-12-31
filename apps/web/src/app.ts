@@ -11,6 +11,7 @@ import {
   checkSoil,
   daysLate,
   deleteCheck,
+  deletePlant,
   dueAt,
   editPlant,
   localDay,
@@ -81,6 +82,8 @@ let renderCare = () => {};
 let loadId = 0;
 let offlineError = false;
 let started = false;
+/** Shown once, the next time the garden opens. */
+let message = '';
 /** The kept draft this page belongs to. Leaving the page drops the draft. */
 let held: Pick<Draft, 'id' | 'page'> | null = null;
 const FINISHED = 'plantcare.finished-draft';
@@ -248,6 +251,8 @@ function dueText(plant: Plant) {
 }
 function home() {
   document.title = 'My garden · PlantCare';
+  const news = message;
+  message = '';
   const heading =
     '<div class="bar"><h1>My garden</h1>' +
     (plants.length ? '<a class="primary" href="#/add">＋ Add plant</a>' : '') +
@@ -255,6 +260,7 @@ function home() {
   if (!plants.length) {
     app.innerHTML =
       heading +
+      (news ? '<p role="status">' + escaped(news) + '</p>' : '') +
       '<div class="welcome"><img src="/garden.svg" alt=""><div><h2>Start with one plant</h2>' +
       '<p>Give it a name, record a watering and see when to check the soil.</p>' +
       '<a class="primary" href="#/add">＋ Add a plant</a></div></div>' +
@@ -302,6 +308,7 @@ function home() {
     toast.innerHTML = '<span></span>' + (changes.length ? '<button type="button" class="plain">Undo</button>' : '');
     toast.firstElementChild!.textContent = message;
   }
+  if (news) say(news);
   /** Choices slide up from the bottom, within reach of a thumb. */
   function show(p: Plant, step: 'water' | 'soil' | 'dry') {
     chosen = p.id;
@@ -755,7 +762,8 @@ function detail(initial: Plant) {
     p.id +
     '">' +
     camera +
-    ' Check plant health <span>›</span></a>';
+    ' Check plant health <span>›</span></a><div id="remove" class="remove"></div>';
+  mountRemove(el('remove'), () => p);
   el('location').onclick = openWeather;
   const button = el<HTMLButtonElement>('water');
   const past = el<HTMLDetailsElement>('past');
@@ -950,6 +958,56 @@ function detail(initial: Plant) {
       button.disabled = saveDay.disabled = day.disabled = false;
     }
   }
+}
+/** `current` gives the plant as it is now, because waterings may be added while the page is open. */
+function mountRemove(host: HTMLElement, current: () => Plant) {
+  const ask = '<button type="button" class="plain" data-act="ask">Remove plant</button>';
+  let busy = false;
+  host.innerHTML = ask;
+  host.onclick = async (event) => {
+    const act = (event.target as Element).closest('button')?.dataset.act;
+    if (!act || busy) return;
+    const p = current();
+    if (act === 'ask') {
+      const count = (n: number, one: string, many: string) => (n ? [n + ' ' + (n === 1 ? one : many)] : []);
+      const parts = [
+        ...(p.photo ? ['its photo'] : []),
+        ...count(p.waterings.length, 'watering', 'waterings'),
+        ...count(p.checks?.length ?? 0, 'health check', 'health checks'),
+      ];
+      const list = [parts.slice(0, -1).join(', '), parts.at(-1)].filter(Boolean).join(' and ');
+      const one = parts.length === 1 && (!!p.photo || p.waterings.length + (p.checks?.length ?? 0) === 1);
+      host.innerHTML =
+        '<div role="group" aria-labelledby="removePlant"><p id="removePlant" tabindex="-1"><strong>Remove ' +
+        escaped(p.name) +
+        '?</strong></p><p>' +
+        (list ? list[0].toUpperCase() + list.slice(1) + (one ? ' goes' : ' go') + ' too.' : 'Nothing has been recorded for it yet.') +
+        ' Only a backup file can bring it back.</p>' +
+        '<button type="button" class="primary" data-act="remove">Remove plant</button>' +
+        '<button type="button" class="plain" data-act="keep">Keep it</button><p class="error" role="alert"></p></div>';
+      host.querySelector('p')!.focus({ preventScroll: true });
+      host.scrollIntoView({ block: 'nearest' });
+      // These buttons replace the one that was tapped. Keep a double tap from removing the plant.
+      const buttons = host.querySelectorAll('button');
+      buttons.forEach((b) => (b.disabled = true));
+      setTimeout(() => buttons.forEach((b) => (b.disabled = false)), 500);
+    } else if (act === 'keep') {
+      host.innerHTML = ask;
+      host.querySelector('button')!.focus({ preventScroll: true });
+    } else {
+      busy = true;
+      try {
+        await deletePlant(p.id);
+        if (!host.isConnected) return;
+        message = p.name + ' was removed.';
+        location.replace('#/');
+      } catch {
+        busy = false;
+        const error = host.querySelector('.error');
+        if (error) error.textContent = 'Couldn’t remove this plant. Try again.';
+      }
+    }
+  };
 }
 /** Saved health checks, newest first. Old advice may no longer apply, so each one leads with its date. */
 function showChecks(host: HTMLElement, plant: Plant, onDelete: (saved: Plant) => void) {

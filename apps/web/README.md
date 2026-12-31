@@ -29,6 +29,7 @@ node apps/web/test/identify-button.browser.cjs
 node apps/web/test/next-care.browser.cjs
 node apps/web/test/last-watered.browser.cjs
 node apps/web/test/remove-watering.browser.cjs
+node apps/web/test/remove-plant.browser.cjs
 node apps/web/test/health-history.browser.cjs
 node apps/web/test/adjustment.browser.cjs
 node apps/web/test/backup.browser.cjs
