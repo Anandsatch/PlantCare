@@ -101,15 +101,113 @@ describe('Private web pilot', () => {
     expect(await (await request('/health')).json()).toMatchObject({ ok: true });
   });
 
-  it('challenges on the sign-in path, then returns to the app', async () => {
+  it('returns to the app from the sign-in path once signed in', async () => {
     const { request, asset } = fixtures();
-    const denied = await request('/signin', {});
-    expect(denied.status).toBe(401);
-    expect(denied.headers.get('WWW-Authenticate')).toContain('Basic');
     const res = await request('/signin');
     expect(res.status).toBe(302);
     expect(res.headers.get('Location')).toBe('/');
     expect(asset).not.toHaveBeenCalled();
+  });
+
+  // An iPhone Home Screen app never shows the browser's password prompt.
+  // It opened to a black screen while a page load was answered with one.
+  describe('sign-in page', () => {
+    const page = { Accept: 'text/html,application/xhtml+xml,*/*;q=0.8', 'Sec-Fetch-Mode': 'navigate' };
+    const year = 365 * 24 * 60 * 60;
+    function signIn(env: PilotEnv, body: string, headers: Record<string, string> = {}, base = origin) {
+      return app.fetch(
+        new Request(base + '/signin', {
+          method: 'POST',
+          body,
+          redirect: 'manual',
+          headers: { ...page, 'Content-Type': 'application/x-www-form-urlencoded', ...headers },
+        }),
+        env,
+      );
+    }
+    const cookie = (res: Response) => res.headers.get('Set-Cookie')!.split(';')[0];
+
+    it('shows a form instead of the browser prompt when a page is opened', async () => {
+      const { request, asset } = fixtures();
+      for (const path of ['/', '/signin']) {
+        const res = await request(path, page);
+        expect(res.status).toBe(401);
+        expect(res.headers.get('WWW-Authenticate')).toBeNull();
+        expect(res.headers.get('Content-Type')).toContain('text/html');
+        expect(res.headers.get('Cache-Control')).toContain('no-store');
+        expect(await res.text()).toContain('<form method="post" action="/signin">');
+      }
+      expect(asset).not.toHaveBeenCalled();
+    });
+
+    it('never prompts or sends the form to requests made by the app', async () => {
+      const { request } = fixtures();
+      for (const path of ['/', '/api/weather?lat=0&lon=0']) {
+        const res = await request(path, { Accept: '*/*', 'Sec-Fetch-Mode': 'cors' });
+        expect(res.status).toBe(401);
+        expect(res.headers.get('WWW-Authenticate')).toBeNull();
+        expect(res.headers.get('Content-Type')).toContain('application/json');
+      }
+    });
+
+    it('signs in with the password and stays signed in', async () => {
+      const { request, env } = fixtures();
+      // Pasting on a phone often adds a space.
+      const res = await signIn(env, 'username=garden&password=' + password + '+');
+      expect(res.status).toBe(303);
+      expect(res.headers.get('Location')).toBe('/');
+      const set = res.headers.get('Set-Cookie')!;
+      for (const part of ['HttpOnly', 'Secure', 'SameSite=Lax', 'Path=/', 'Max-Age=' + year])
+        expect(set).toContain(part);
+      expect(set).not.toContain(password);
+      const headers = { Cookie: 'other=1; ' + cookie(res) };
+      expect(await (await request('/', { ...page, ...headers })).text()).toBe('shell');
+      expect((await request('/health', headers)).status).toBe(200);
+      expect((await request('/signin', { ...page, ...headers })).headers.get('Location')).toBe('/');
+    });
+
+    it('lets a local preview keep the cookie without HTTPS', async () => {
+      const { env } = fixtures();
+      const res = await signIn(env, 'password=' + password, {}, 'http://127.0.0.1:8794');
+      expect(res.status).toBe(303);
+      expect(res.headers.get('Set-Cookie')).not.toContain('Secure');
+    });
+
+    it('refuses a wrong password and says so', async () => {
+      const { env } = fixtures();
+      for (const body of ['password=wrong', 'password=', '']) {
+        const res = await signIn(env, body);
+        expect(res.status).toBe(401);
+        expect(res.headers.get('Set-Cookie')).toBeNull();
+        expect(await res.text()).toContain('That password didn’t work');
+      }
+    });
+
+    it('refuses other sites, oversized forms and an unconfigured service', async () => {
+      const { env } = fixtures();
+      const right = 'password=' + password;
+      expect((await signIn(env, right, { 'Sec-Fetch-Site': 'cross-site' })).status).toBe(403);
+      expect((await signIn(env, right + '&x=' + 'x'.repeat(5000))).status).toBe(413);
+      env.PILOT_PASSWORD = '';
+      expect((await signIn(env, 'password=')).status).toBe(503);
+    });
+
+    it('refuses altered and expired sessions, and all of them after a password change', async () => {
+      const { request, env } = fixtures();
+      const now = Date.now();
+      const good = cookie(await signIn(env, 'password=' + password));
+      const [name, value] = good.split('=');
+      const [expires, signature] = value.split('.');
+      const status = async (Cookie: string) => (await request('/health', { Cookie })).status;
+      expect(await status(good)).toBe(200);
+      for (const bad of ['', expires, expires + '.', Number(expires) + 1 + '.' + signature, value.slice(0, -1), 'x.y'])
+        expect(await status(name + '=' + bad)).toBe(401);
+      vi.useFakeTimers({ now: now + (year + 60) * 1000, toFake: ['Date'] });
+      expect(await status(good)).toBe(401);
+      vi.useRealTimers();
+      env.PILOT_PASSWORD = 'y'.repeat(24);
+      expect(await status(good)).toBe(401);
+    });
   });
 
   it.each([

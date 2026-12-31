@@ -1,6 +1,7 @@
 // Run against the local pilot Worker with an isolated browser profile.
 const assert = require('node:assert/strict');
 const { chromium, webkit } = require('playwright');
+const { signIn } = require('./sign-in.cjs');
 const testId = process.env.PLANTCARE_TEST_ID;
 assert.ok(testId, 'Run the preview and tests with the same PLANTCARE_TEST_ID.');
 const base = new URL(process.env.BASE_URL || 'http://127.0.0.1:8794');
@@ -13,7 +14,6 @@ async function run() {
       : await chromium.launch({ channel: 'chrome' });
   try {
     const context = await browser.newContext({
-      httpCredentials: { origin: base.origin, username: 'garden', password: 'local-only-' + testId },
       viewport: { width: 390, height: 844 },
       hasTouch: true,
       isMobile: true,
@@ -22,6 +22,7 @@ async function run() {
       // Intercept the identify request.
       serviceWorkers: 'block',
     });
+    await signIn(context, base, testId);
     await context.route('**/*', (route) => {
       const { origin, pathname } = new URL(route.request().url());
       if (origin !== base.origin) return route.abort();

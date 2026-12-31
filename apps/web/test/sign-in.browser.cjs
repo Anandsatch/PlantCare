@@ -8,6 +8,34 @@ assert.ok(testId, 'Run the preview and tests with the same PLANTCARE_TEST_ID.');
 const base = new URL(process.env.BASE_URL || 'http://127.0.0.1:8794');
 assert.equal(base.hostname, '127.0.0.1');
 
+const password = 'local-only-' + testId;
+async function submit(page, value) {
+  await page.getByLabel('Password').fill(value);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+}
+
+// The offline copy opens without a session. Signing in must still reach the server.
+async function endedSession(browser) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
+  page.setDefaultTimeout(6000);
+  await page.goto(base.origin + '/');
+  await submit(page, password);
+  await page.getByRole('heading', { name: 'My garden' }).waitFor();
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  await context.clearCookies();
+  await page.goto(base.origin + '/');
+  await page.getByRole('heading', { name: 'My garden' }).waitFor();
+  assert.equal(await page.evaluate(async () => (await fetch('/health')).status), 401);
+  await page.goto(base.origin + '/signin');
+  await submit(page, password);
+  await page.getByRole('heading', { name: 'My garden' }).waitFor();
+  assert.equal(await page.evaluate(async () => (await fetch('/health')).status), 200);
+  const cached = await page.evaluate(async () => (await caches.match('/')).text());
+  assert.ok(!cached.includes('type="password"'));
+  await context.close();
+}
+
 async function run() {
   const browser =
     process.env.ENGINE === 'webkit'
@@ -15,7 +43,6 @@ async function run() {
       : await chromium.launch({ channel: 'chrome', headless: true });
   try {
     const context = await browser.newContext({
-      httpCredentials: { origin: base.origin, username: 'garden', password: 'local-only-' + testId },
       viewport: { width: 390, height: 844 },
       hasTouch: true,
       serviceWorkers: 'block',
@@ -26,7 +53,7 @@ async function run() {
     await context.route('**/*', async (route) => {
       const { origin, pathname } = new URL(route.request().url());
       if (origin !== base.origin) return route.abort();
-      if (pathname === '/signin') signIns++;
+      if (pathname === '/signin' && route.request().method() === 'GET') signIns++;
       if (!pathname.startsWith('/api/')) return route.continue();
       if (expired) return route.fulfill({ status: 401, json: { ok: false } });
       return route.fulfill({
@@ -88,6 +115,20 @@ async function run() {
       await button('Identify plant').click();
       await page.getByText('What you entered will be here when you get back.').waitFor();
     };
+
+    // Opening the app shows a page to sign in on, never the browser's own prompt.
+    await page.goto(base.origin + '/');
+    assert.equal(await page.locator('input:visible').count(), 1);
+    for (const colorScheme of ['light', 'dark']) {
+      await page.emulateMedia({ colorScheme });
+      if (process.env.SCREEN_DIR)
+        await page.screenshot({ path: process.env.SCREEN_DIR + '/sign-in-' + colorScheme + '.png' });
+    }
+    await submit(page, 'not the password');
+    await page.getByText('That password didn’t work').waitFor();
+    await submit(page, password);
+    await page.getByRole('heading', { name: 'My garden' }).waitFor();
+    await endedSession(browser);
 
     // Everything comes back after signing in, and the photo still works.
     await fill('Orla');
@@ -270,7 +311,7 @@ async function run() {
     assert.equal(signIns, before + 1);
     assert.equal((await records('plantcare-web', 'plants')).length, 1);
     assert.deepEqual(errors, []);
-    console.log('PASS · draft kept through sign-in, removed after saving or cancelling, leaving early, health check photo, removed plant, slow and failed storage');
+    console.log('PASS · sign-in page, ended session, draft kept through sign-in, removed after saving or cancelling, leaving early, health check photo, removed plant, slow and failed storage');
   } finally {
     await browser.close();
   }
