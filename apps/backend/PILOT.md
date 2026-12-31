@@ -35,6 +35,10 @@ so use synthetic locations. Run the tests for mocked success and error paths.
   as `garden`. Access is for one tester on HTTPS.
   It protects network requests. Previously cached UI and device storage may
   remain available offline after password rotation. Use a trusted device.
+- The Home Screen icons and `/manifest.webmanifest` load without signing in, because
+  iOS fetches icons without the session cookie. They hold only the app's name, colors
+  and artwork. `PUBLIC_FILES` in `src/pilotSignIn.ts` lists them. Everything else needs
+  a sign-in. When the artwork changes, rename the icon files, because iOS keeps old copies.
 - The Worker accepts GET `/health` and GET `/api/weather?lat=…&lon=…`.
   GET `/signin` shows the sign-in form, or returns to the app if already signed
   in. The offline shell uses it because its cached pages cannot show the form.
@@ -91,7 +95,8 @@ so use synthetic locations. Run the tests for mocked success and error paths.
    CLI arguments, browser storage or plaintext config. Verify the KV,
    Durable Object migration and asset bindings on the selected account.
 3. From a clean browser, confirm unauthenticated requests to the shell,
-   manifest, Worker script and API return 401. Sign in and check the
+   Worker script and API return 401, and that the manifest and each icon it
+   lists return 200. Sign in and check the
    authenticated health response. Confirm iPhone standalone installation,
    relaunch, offline reads and recovery when credentials expire.
 4. Submit one sanitized plant fixture through each photo route. Confirm

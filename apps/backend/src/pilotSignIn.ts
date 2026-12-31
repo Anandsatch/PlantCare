@@ -37,6 +37,21 @@ export async function hasSession(req: Request, password: string): Promise<boolea
   return sameText(match[2], await sign(match[1], password));
 }
 
+// iOS fetches Home Screen icons without the session cookie, and shows a letter if refused.
+// Rename the icons when the artwork changes, because phones keep old copies.
+const PUBLIC_FILES = [
+  '/manifest.webmanifest',
+  '/icon-sprout-180.png',
+  '/icon-sprout-192.png',
+  '/icon-sprout-512.png',
+];
+export function isPublicFile(req: Request): boolean {
+  return (
+    (req.method === 'GET' || req.method === 'HEAD') &&
+    PUBLIC_FILES.includes(new URL(req.url).pathname)
+  );
+}
+
 /** Only a person opening a page gets the form. The service worker must never cache it. */
 export function wantsPage(req: Request): boolean {
   return (
@@ -70,7 +85,7 @@ export function signInPage(wrong = false): Response {
 }
 
 const ERROR = '<p id="error" role="alert">That password didn’t work. Check it and try again.</p>';
-// Everything is inline, because no other file loads before signing in.
+// Everything else is inline, because only PUBLIC_FILES load before signing in.
 const PAGE = `<!doctype html>
 <html lang="en">
   <head>
@@ -79,6 +94,9 @@ const PAGE = `<!doctype html>
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#faf6ee" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0f1a12" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icon-sprout-180.png" />
+    <link rel="icon" href="/icon-sprout-192.png" />
     <title>PlantCare</title>
     <style>
       :root { color-scheme: light; --paper: #faf6ee; --ink: #1f3826; --line: #566052; --accent: #1f3826; --contrast: #faf6ee; }

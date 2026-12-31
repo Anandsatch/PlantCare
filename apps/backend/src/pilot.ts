@@ -14,7 +14,7 @@ import { parseDiagnose, parseIdentify } from './llm/router';
 import { safeJsonParse } from './llm/safe-json';
 import { parseImageUpload } from './routes/_imageUpload';
 import { weatherRoute } from './routes/weather';
-import { hasSession, sameText, signIn, signInPage, wantsPage } from './pilotSignIn';
+import { hasSession, isPublicFile, sameText, signIn, signInPage, wantsPage } from './pilotSignIn';
 
 export { PilotLimits } from './pilotLimits';
 export type PilotEnv = Env & {
@@ -38,6 +38,7 @@ async function authorize(req: Request, password: string | undefined): Promise<Re
   )
     return noService();
 
+  if (isPublicFile(req)) return null;
   // This request brings the password with it.
   if (req.method === 'POST' && url.pathname === '/signin') return null;
   if (sameText(req.headers.get('Authorization') ?? '', 'Basic ' + btoa('garden:' + password))) return null;

@@ -15,9 +15,9 @@ const assets = [
   'garden.svg',
   'mark.svg',
   'manifest.webmanifest',
-  'icon-180.png',
-  'icon-192.png',
-  'icon-512.png',
+  'icon-sprout-180.png',
+  'icon-sprout-192.png',
+  'icon-sprout-512.png',
 ];
 const outputs = new Set([...assets, 'app.js', 'app.css', 'sw.js']);
 for (const family of ['Fraunces', 'Inter']) {
