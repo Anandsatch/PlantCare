@@ -3,6 +3,8 @@
 const LIMITS = {
   vision: { minute: 4, day: 40 },
   weather: { minute: 12, day: 240 },
+  // A first connection sends every plant and photo, one request each.
+  garden: { minute: 600, day: 10_000 },
 };
 type Counters = { minute: number; day: number; minuteUsed: number; dayUsed: number };
 
@@ -11,7 +13,7 @@ export class PilotLimits {
 
   async fetch(request: Request): Promise<Response> {
     const key = new URL(request.url).pathname.slice(1);
-    if (key !== 'vision' && key !== 'weather') return new Response(null, { status: 404 });
+    if (key !== 'vision' && key !== 'weather' && key !== 'garden') return new Response(null, { status: 404 });
     const limits = LIMITS[key];
     const retry = await this.state.storage.transaction(async (tx) => {
       const now = Math.floor(Date.now() / 1000);

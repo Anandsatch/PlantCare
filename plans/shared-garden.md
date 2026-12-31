@@ -1,6 +1,6 @@
 # Shared garden
 
-Status: IN PROGRESS. Approved 2026-12-31. Step 1 is built.
+Status: IN PROGRESS. Approved 2026-12-31. Steps 1 and 2 are built. The app doesn't use the storage yet.
 
 ## Why
 
@@ -47,11 +47,11 @@ One new SQLite-backed Durable Object, `Garden`, in the existing pilot Worker. Th
 - The free plan includes 5 GB per account.
 - It can be [restored to any point in the past 30 days](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/).
 
-Tables: `plants` (id, revision, JSON without the photo, photo hash, removed date), `photos` (SHA-256 hash, bytes) and `meta` (current revision, a random garden ID).
+Tables: `plants` (id, revision, JSON without the photo, photo hash, removed date), `photos` and `pieces` (SHA-256 hash, and the bytes in 1 MB pieces, because some runtimes stop at 2 MB) and `meta` (current revision, a random garden ID).
 
 ## Requests
 
-The pilot Worker refuses unknown API paths today, so `/api/garden` is added to its allowlist, with a `Garden` binding and migration in `wrangler.pilot.toml`. All requests use the existing sign-in and same-origin checks, with their own daily limit so they cannot use up photo checks.
+The pilot Worker refuses unknown API paths today, so `/api/garden` is added to its allowlist, with a `Garden` binding and migration in `wrangler.pilot.toml`. All requests use the existing sign-in and same-origin checks, with their own limits so they cannot use up photo checks.
 
 | Request | Result |
 |---|---|
@@ -87,13 +87,13 @@ Two waterings less than a minute apart become one, keeping the earlier. Two entr
 
 **First connection.** There is no last shared version, so keep everything from both sides. If the same plant exists in both, for example from a backup file, combine its history and keep the server's name and photo. The same real plant added by hand in both places has two IDs and will appear twice. The app cannot safely guess, so the owner removes one. The app has no way to remove a plant today, so that comes first.
 
-A plant the server lists as removed stays removed, even if a device still has an old copy. The server keeps its last data for 30 days, and adds anything only that device had, so it can be brought back.
+A plant the server lists as removed stays removed, even if a device still has an old copy. The server keeps its last data for 30 days, and the device adds anything only it had by saving the plant and then removing it again, so it can be brought back.
 
 **Writes during an update.** Read the plant again in the same transaction that saves the combined version. If it changed meanwhile, combine again. Only one tab updates at a time, using a Web Lock.
 
 **Open forms.** New data must not redraw a page while someone is typing. Show it when they leave the form.
 
-**A restored server.** Restoring an earlier point assigns a new garden ID. Devices then treat it as a first connection, so newer plants on a device are added back. A plant removed after the restored point also returns, and can be removed again.
+**A restored server.** The storage has no restore command yet. It is needed before step 4 is released. Restoring an earlier point must assign a new garden ID. Devices then treat it as a first connection, so newer plants on a device are added back. A plant removed after the restored point also returns, and can be removed again.
 
 ## Safety and privacy
 

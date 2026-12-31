@@ -9,6 +9,10 @@
     ".": {
       "types": "./src/index.ts",
       "import": "./src/index.ts"
+    },
+    "./plant": {
+      "types": "./src/plant.ts",
+      "import": "./src/plant.ts"
     }
   }
 }

@@ -53,6 +53,13 @@ so use synthetic locations. Run the tests for mocked success and error paths.
   day. Weather has separate limits of 12 per minute and 240 per day.
   Malformed and failed attempts count. A full window returns 429 with
   `Retry-After`. A failed counter never grants access.
+- `/api/garden` keeps the shared garden in a second Durable Object, `Garden`: plants,
+  photos and removals. [The plan](../../plans/shared-garden.md) lists its requests. It has
+  its own limit of 600 requests per minute and 10,000 per day. A change must name the
+  revision it is based on. If the plant has changed since, the reply is 409 with the
+  current version. Fields the server doesn't know are refused, so release the server
+  before an app that sends new ones. Unused photos and the data of removed plants are
+  deleted after 30 days, the next time something is saved.
 - Each image request first asks Google's free Gemini Flash-Lite models directly, at
   most 8 seconds each. A Google request can't carry a price cap, so use a key from
   a project with billing off. Google may use free-tier photos to improve its
@@ -105,5 +112,7 @@ so use synthetic locations. Run the tests for mocked success and error paths.
    missing provider evidence separately. Confirm weather with a synthetic
    location. Do not intentionally consume live quota to test limits.
 5. If validation fails, stop the pilot or roll back the Worker and assets
-   together. Revoke access and provider credentials if needed. Preserve
+   together. Cloudflare can't roll back past the release that added the `Garden`
+   class. To undo that one, revert the code, keep the `v2` migration and the `Garden`
+   class in place, and deploy again. Never delete the class. That deletes every plant in it. Revoke access and provider credentials if needed. Preserve
    device data for diagnosis without sharing it.
