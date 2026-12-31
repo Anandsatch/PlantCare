@@ -79,8 +79,8 @@ export async function store<T>(
   });
 }
 export const saveDraft = (draft: Draft, slot: Slot = 'current') => store('readwrite', (drafts) => drafts.put(draft, slot));
-export const readDraft = (slot: Slot = 'current') =>
-  store<Draft | undefined>('readonly', (drafts) => drafts.get(slot));
+export const readDraft = (slot: Slot = 'current', waitMs = WAIT_MS) =>
+  store<Draft | undefined>('readonly', (drafts) => drafts.get(slot), waitMs);
 /** Removes this draft only. Another tab may have kept a newer one. */
 export const clearDraft = (id: string, slot: Slot = 'current') =>
   store('readwrite', (drafts) => {

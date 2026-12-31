@@ -238,6 +238,8 @@ async function run() {
     // Leaving while the draft is being saved cancels the sign-in and keeps nothing.
     const slowDraft = (ms) =>
       page.evaluate((ms) => {
+        // WebKit can drop a replaced method with its object unless something holds on to it.
+        window.heldDatabase = indexedDB;
         const open = indexedDB.open.bind(indexedDB);
         indexedDB.open = (name, version) => {
           if (name !== 'plantcare-draft') return open(name, version);
@@ -279,6 +281,7 @@ async function run() {
     // Storage that never answers at launch doesn't hold up the garden.
     const stuck = await context.newPage();
     await stuck.addInitScript(() => {
+      window.heldDatabase = indexedDB;
       const open = indexedDB.open.bind(indexedDB);
       indexedDB.open = (name, version) => (name === 'plantcare-draft' ? {} : open(name, version));
     });
@@ -317,6 +320,7 @@ async function run() {
     await signIn();
     await page.getByText('Welcome back.').waitFor();
     await page.evaluate(() => {
+      window.heldDatabase = indexedDB;
       const open = indexedDB.open.bind(indexedDB);
       indexedDB.open = (name, version) => {
         if (name === 'plantcare-draft') throw new Error('unavailable');
@@ -335,6 +339,7 @@ async function run() {
     await fill('Full phone');
     const before = signIns;
     await page.evaluate(() => {
+      window.heldDatabase = indexedDB;
       const open = indexedDB.open.bind(indexedDB);
       indexedDB.open = (name, version) => {
         if (name === 'plantcare-draft') throw new Error('full');

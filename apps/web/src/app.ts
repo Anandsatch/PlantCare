@@ -143,13 +143,28 @@ function isFinished(id: string, slot: Slot = 'current') {
 /** A plant that was being added when the person left. Offered the next time they open Add a plant. */
 let unfinished: Draft | undefined;
 let storing: Promise<unknown> = Promise.resolve();
+/** The latest copy is only in memory: still being stored, or it couldn't be. */
+let unstored: false | 'storing' | 'failed' = false;
 function keepUnfinished(draft: Draft) {
   unfinished = draft;
-  // One at a time and only the latest, so an older copy never lands last. Losing one is no worse than before.
-  storing = storing.then(() => (unfinished === draft ? saveDraft(draft, 'unfinished') : undefined)).catch(() => {});
+  unstored = 'storing';
+  // One at a time and only the latest, so an older copy never lands last.
+  storing = storing.then(async () => {
+    if (unfinished !== draft) return;
+    const stored = await saveDraft(draft, 'unfinished').then(() => true, () => false);
+    if (unfinished === draft) unstored = stored ? false : 'failed';
+  });
+}
+/** Another tab may have a newer copy, or have finished it. */
+async function latestUnfinished() {
+  if (!unstored) unfinished = await readDraft('unfinished', 1000).catch(() => unfinished);
+  if (unfinished && isFinished(unfinished.id, 'unfinished')) dropUnfinished(unfinished.id);
 }
 function dropUnfinished(id: string) {
-  if (unfinished?.id === id) unfinished = undefined;
+  if (unfinished?.id === id) {
+    unfinished = undefined;
+    unstored = false;
+  }
   storing = storing.then(() => discard(id, 'unfinished'));
 }
 /** False if the person left while it was being saved. Nothing is kept then. */
@@ -637,7 +652,11 @@ function add(draft?: Draft, returned = false) {
     '<h1>Add a plant</h1>' +
     (draft
       ? '<p id="kept" role="status">' +
-        (returned ? 'Welcome back. We kept what you entered.' : 'We kept what you entered last time.') +
+        (returned
+          ? 'Welcome back. We kept what you entered.'
+          : unstored === 'failed'
+            ? 'We kept what you entered, but couldn’t store it on this device. Save the plant before you close PlantCare.'
+            : 'We kept what you entered last time.') +
         '</p><button type="button" class="plain" id="startOver">Start over</button>'
       : '') +
     (installed()
@@ -660,8 +679,13 @@ function add(draft?: Draft, returned = false) {
   let selectedPhoto = jpeg(draft?.photo);
   // Ready before leaving, when there is no time to wait for them.
   let photoBytes = draft?.photo ?? null;
+  // Also the plant's id, so saving it in two tabs still makes one plant.
   const unfinishedId = (returned ? unfinished?.id : draft?.id) ?? crypto.randomUUID();
   let over = false;
+  let touched = false;
+  let lastKept: Draft | undefined;
+  // The day they meant when they answered. Today is another day after midnight.
+  let watered = draft?.plant?.watered ?? { answer: '', day: '' };
   let timer: ReturnType<typeof setTimeout>;
   let selection = '';
   let autoFilled = false;
@@ -717,7 +741,7 @@ function add(draft?: Draft, returned = false) {
       label,
       fromPhoto: autoFilled,
       outdoors: !indoor,
-      watered: dateAnswer(lastWatered()),
+      watered,
     };
   };
   keepPage = async (stillHere) =>
@@ -727,13 +751,15 @@ function add(draft?: Draft, returned = false) {
     );
   const keepNow = () => {
     clearTimeout(timer);
-    if (over) return;
+    // An untouched form must not replace what another tab entered since.
+    if (over || !touched) return;
     const plant = entered();
-    if (plant.name.trim() || plant.species || plant.outdoors || plant.watered.answer || photoBytes)
-      keepUnfinished({ id: unfinishedId, page: '/add', photo: photoBytes, plant });
+    if (plant.name.trim() || plant.species || plant.outdoors || plant.watered.answer || selectedPhoto)
+      keepUnfinished((lastKept = { id: unfinishedId, page: '/add', photo: photoBytes, plant }));
     else if (unfinished?.id === unfinishedId) dropUnfinished(unfinishedId);
   };
   const keepSoon = () => {
+    touched = true;
     clearTimeout(timer);
     timer = setTimeout(keepNow, 400);
   };
@@ -743,7 +769,11 @@ function add(draft?: Draft, returned = false) {
     dropUnfinished(unfinishedId);
     void dropDraft();
   };
-  form.addEventListener('input', keepSoon);
+  form.addEventListener('input', (event) => {
+    const { name, id } = event.target as HTMLInputElement;
+    if (name === 'watered' || id === 'lastDay') watered = dateAnswer(lastWatered());
+    keepSoon();
+  });
   // An iPhone can close a hidden app without another word.
   const hidden = () => {
     if (document.hidden) keepNow();
@@ -774,7 +804,9 @@ function add(draft?: Draft, returned = false) {
       void blob?.arrayBuffer().then((bytes) => {
         if (selectedPhoto !== blob) return;
         photoBytes = bytes;
-        keepSoon();
+        if (!over) keepSoon();
+        // They left before the photo was ready.
+        else if (lastKept && unfinished === lastKept) keepUnfinished((lastKept = { ...lastKept, photo: bytes }));
       });
       keepSoon();
       if (autoFilled) {
@@ -826,7 +858,7 @@ function add(draft?: Draft, returned = false) {
     el('saveError').textContent = '';
     saving = save.disabled = true;
     try {
-      p.id = crypto.randomUUID();
+      p.id = unfinishedId;
       // WebKit can reject Blob values in private IndexedDB. Store only the sanitized bytes.
       p.photo = selectedPhoto ? await selectedPhoto.arrayBuffer() : null;
       await savePlant(withLastWatering(p, answer, day));
@@ -1557,8 +1589,8 @@ async function route() {
   const [, page, id] = location.hash.split('/');
   try {
     if (page === 'add') {
-      // Another tab may have finished it.
-      if (unfinished && isFinished(unfinished.id, 'unfinished')) dropUnfinished(unfinished.id);
+      if (!draft) await latestUnfinished();
+      if (seq !== loadId) return;
       add(draft ?? unfinished, !!draft);
     }
     else if (page === 'backup') backup();

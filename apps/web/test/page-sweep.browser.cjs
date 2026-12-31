@@ -415,6 +415,65 @@ const checks = {
     await go(page, '#/add', '#create');
     await blank();
   },
+  async 'one unfinished plant in two tabs stays one'({ page, context }) {
+    await go(page, '#/add', '#create');
+    await page.fill('#name', 'First');
+    await page.selectOption('#species', 'pothos');
+    await page.clock.runFor(500);
+    const other = await context.newPage();
+    await other.goto(base.href + '#/add');
+    await text(other, 'We kept what you entered last time.');
+    // An untouched form elsewhere leaves the newer name alone.
+    await page.fill('#name', 'Second');
+    await page.clock.runFor(500);
+    await page.waitForTimeout(200);
+    await go(other, '#/', '.welcome');
+    await go(other, '#/add', '#create');
+    assert.equal(await other.inputValue('#name'), 'Second');
+    for (const tab of [page, other]) {
+      await tab.locator('#save').click();
+      await tab.getByRole('heading', { name: 'Second' }).waitFor();
+    }
+    assert.equal((await store(page)).length, 1);
+  },
+  async 'an unfinished plant keeps a photo still being read, and the day that was meant'({ page }) {
+    await go(page, '#/add', '#create');
+    await page.getByLabel('Today').check();
+    await page.evaluate(() => {
+      const read = Blob.prototype.arrayBuffer;
+      Blob.prototype.arrayBuffer = async function () {
+        await new Promise((resolve) => (window.release = resolve));
+        return read.call(this);
+      };
+    });
+    await page.getByLabel('Photo library').setInputFiles(await picture(page));
+    await page.getByRole('button', { name: 'Replace' }).waitFor();
+    await page.clock.setFixedTime(new Date('2026-12-17T08:00:00-05:00'));
+    await go(page, '#/', '.welcome');
+    await page.evaluate(() => window.release());
+    await page.waitForTimeout(300);
+    await page.reload();
+    await go(page, '#/add', '#create');
+    assert.ok(await page.locator('.pc-photo img').isVisible());
+    assert.ok(await page.getByLabel('Yesterday').isChecked());
+  },
+  async 'an unfinished plant that could not be stored says so'({ page }) {
+    await go(page, '#/add', '#create');
+    await page.evaluate(() => {
+      // WebKit can drop a replaced method with its object unless something holds on to it.
+      window.heldDatabase = indexedDB;
+      const open = indexedDB.open.bind(indexedDB);
+      indexedDB.open = (name, version) => {
+        if (name === 'plantcare-draft') throw new Error('full');
+        return open(name, version);
+      };
+    });
+    await page.fill('#name', 'Half');
+    await go(page, '#/', '.welcome');
+    await go(page, '#/add', '#create');
+    await text(page, /couldn’t store it on this device/);
+    assert.equal(await page.inputValue('#name'), 'Half');
+  },
   async 'place search messages are visible on a small screen'({ page }) {
     for (const size of [{ width: 320, height: 568 }, { width: 844, height: 390 }]) {
       await page.setViewportSize(size);
