@@ -18,5 +18,5 @@
       "@plantcare/api-types/*": ["../../packages/api-types/src/*"]
     }
   },
-  "include": ["src/**/*", "test/**/*"]
+  "include": ["src/**/*", "test/**/*", "test-pilot/**/*"]
 }

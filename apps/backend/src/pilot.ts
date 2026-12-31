@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { Env } from './env';
+import { MAX_GARDEN_BODY } from './garden';
 import { callGemini, callPilotVision, GEMINI_MODELS } from './llm/openrouter';
 import { approveNextCheck, carePrompt, onlyFromRecords, readCare } from './llm/care';
 import {
@@ -16,11 +17,13 @@ import { parseImageUpload } from './routes/_imageUpload';
 import { weatherRoute } from './routes/weather';
 import { hasSession, isPublicFile, sameText, signIn, signInPage, wantsPage } from './pilotSignIn';
 
+export { Garden } from './garden';
 export { PilotLimits } from './pilotLimits';
 export type PilotEnv = Env & {
   PILOT_PASSWORD: string;
   GOOGLE_API_KEY?: string;
   PILOT_LIMITS: DurableObjectNamespace;
+  GARDEN: DurableObjectNamespace;
   ASSETS: Fetcher;
 };
 const app = new Hono<{ Bindings: PilotEnv }>();
@@ -116,8 +119,10 @@ app.get('/health', (c) => c.json({ ok: true, service: 'plantcare-web' }));
 
 app.use('/api/*', async (c, next) => {
   const isVision = c.req.path === '/api/identify' || c.req.path === '/api/diagnose';
-  if (!isVision && c.req.path !== '/api/weather') return c.notFound();
-  if (c.req.method !== (isVision ? 'POST' : 'GET')) return c.json(error('invalid_method'), 405);
+  const isGarden = /^\/api\/garden(\/|$)/.test(c.req.path);
+  if (!isVision && !isGarden && c.req.path !== '/api/weather') return c.notFound();
+  // The garden checks its own methods.
+  if (!isGarden && c.req.method !== (isVision ? 'POST' : 'GET')) return c.json(error('invalid_method'), 405);
   const origin = c.req.header('Origin');
   if (
     (origin !== undefined && origin !== new URL(c.req.url).origin) ||
@@ -128,7 +133,7 @@ app.use('/api/*', async (c, next) => {
   const ns = c.env.PILOT_LIMITS;
   if (!ns) return noService();
   const stub = ns.get(ns.idFromName('garden'));
-  const reserved = await stub.fetch('https://counter/' + (isVision ? 'vision' : 'weather'));
+  const reserved = await stub.fetch('https://counter/' + (isVision ? 'vision' : isGarden ? 'garden' : 'weather'));
   if (reserved.status === 429) {
     const retry = Number(reserved.headers.get('Retry-After')) || 60;
     c.header('Retry-After', String(retry));
@@ -139,6 +144,19 @@ app.use('/api/*', async (c, next) => {
 });
 
 app.route('/api/weather', weatherRoute);
+app.all(
+  '/api/garden/*',
+  bodyLimit({ maxSize: MAX_GARDEN_BODY, onError: (c) => c.json(error('too_large'), 413) }),
+  async (c) => {
+    const ns = c.env.GARDEN;
+    if (!ns) return noService();
+    // No browser credentials go along. The body is passed on unread, to stay within the free plan's processing time.
+    const res = await ns.get(ns.idFromName('garden')).fetch(
+      new Request(c.req.url, { method: c.req.method, body: c.req.raw.body }),
+    );
+    return new Response(res.body, res);
+  },
+);
 // Bound the whole multipart envelope even when Content-Length is absent.
 // The shared parser separately rejects images above 8 MiB.
 app.post(

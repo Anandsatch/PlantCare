@@ -1,4 +1,5 @@
 import type { DiagnoseCare } from '@plantcare/api-types';
+import type { Adjustment, HealthCheck, Plant, SoilFeel, WaterProblem } from '@plantcare/api-types/plant';
 import { SPECIES_CATALOG } from '../../mobile/src/screens/speciesCatalog';
 import {
   applyWeatherModifier,
@@ -7,29 +8,7 @@ import {
 } from '../../mobile/src/watering/engine';
 import { getIntervalDays } from '../../mobile/src/watering/species';
 
-export type SoilFeel = 'dry' | 'damp' | 'wet';
-/** The text of one health check. `at` is when the result arrived, and tells checks apart. */
-export type HealthCheck = { at: number; heading: string; detail: string; steps?: string[] };
-/** A clear watering problem from a health check. `days` until the next soil check is missing if the answer had none. */
-export type WaterProblem = { cause: 'overwatering' | 'underwatering'; days?: number };
-/** A health check moved the next soil check to `until`. The schedule itself stays as it was. */
-export type Adjustment = { cause: WaterProblem['cause']; at: number; until: number };
-export type Plant = {
-  id: string;
-  name: string;
-  species: string;
-  label: string;
-  indoor: boolean;
-  interval: number | null;
-  waterings: number[];
-  dateOnly?: Record<number, string>;
-  photo: ArrayBuffer | null;
-  /** The latest soil check. A newer watering removes it. */
-  soilCheck?: { feel: SoilFeel; at: number; recheck?: number }; // `recheck`: see answerSoil.
-  checks?: HealthCheck[];
-  /** Counts until a newer watering or soil check. See activeAdjustment. */
-  adjustment?: Adjustment;
-};
+export type { Adjustment, HealthCheck, Plant, SoilFeel, WaterProblem };
 
 const aliases = new Map(
   Object.entries({

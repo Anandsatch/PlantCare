@@ -21,9 +21,18 @@ binding = "WEATHER_CACHE"
 name = "PILOT_LIMITS"
 class_name = "PilotLimits"
 
+[[durable_objects.bindings]]
+name = "GARDEN"
+class_name = "Garden"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["PilotLimits"]
+
+# The shared garden. Deleting this class deletes every plant in it.
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Garden"]
 
 # Request URLs can contain the garden's approximate coordinates.
 [observability]
