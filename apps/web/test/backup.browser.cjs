@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict');
 const { readFile } = require('node:fs/promises');
 const { chromium, webkit } = require('playwright');
+const { signIn } = require('./sign-in.cjs');
 const testId = process.env.PLANTCARE_TEST_ID;
 assert.ok(testId, 'Run the preview and tests with the same PLANTCARE_TEST_ID.');
 const base = new URL(process.env.BASE_URL || 'http://127.0.0.1:8794');
@@ -21,13 +22,13 @@ async function run() {
   /** Each phone has its own storage. `share` stands in for the system share sheet. */
   const phone = async (options = {}) => {
     const context = await browser.newContext({
-      httpCredentials: { username: 'garden', password: 'local-only-' + testId, origin: base.origin },
       viewport: { width: 390, height: 844 },
       hasTouch: true,
       isMobile: true,
       timezoneId: 'America/New_York',
       ...options,
     });
+    await signIn(context, base, testId);
     await context.addInitScript(() => {
       window.shared = [];
       window.shareResult = null;

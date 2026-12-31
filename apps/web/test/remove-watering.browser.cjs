@@ -1,20 +1,19 @@
 // Run against the local pilot Worker with an isolated browser profile.
 const assert = require('node:assert/strict');
 const { chromium, webkit } = require('playwright');
+const { signIn } = require('./sign-in.cjs');
 const testId = process.env.PLANTCARE_TEST_ID;
 assert.ok(testId, 'Run the preview and tests with the same PLANTCARE_TEST_ID.');
 const base = new URL(process.env.BASE_URL || 'http://127.0.0.1:8794');
 assert.equal(base.hostname, '127.0.0.1');
 
 async function run() {
-  const synthetic = { username: 'garden', password: 'local-only-' + testId, origin: base.origin };
   const browser =
     process.env.ENGINE === 'webkit'
       ? await webkit.launch()
       : await chromium.launch({ channel: 'chrome' });
   try {
     const context = await browser.newContext({
-      httpCredentials: synthetic,
       viewport: { width: 390, height: 844 },
       hasTouch: true,
       isMobile: true,
@@ -22,6 +21,7 @@ async function run() {
       colorScheme: 'light',
       serviceWorkers: 'block',
     });
+    await signIn(context, base, testId);
     const page = await context.newPage();
     page.setDefaultTimeout(6500);
     const errors = [];

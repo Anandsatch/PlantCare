@@ -14,6 +14,7 @@ import { parseDiagnose, parseIdentify } from './llm/router';
 import { safeJsonParse } from './llm/safe-json';
 import { parseImageUpload } from './routes/_imageUpload';
 import { weatherRoute } from './routes/weather';
+import { hasSession, sameText, signIn, signInPage, wantsPage } from './pilotSignIn';
 
 export { PilotLimits } from './pilotLimits';
 export type PilotEnv = Env & {
@@ -23,11 +24,10 @@ export type PilotEnv = Env & {
   ASSETS: Fetcher;
 };
 const app = new Hono<{ Bindings: PilotEnv }>();
-const encoder = new TextEncoder();
 const error = (message: string) => ({ ok: false, kind: 'error', message });
 const noService = () => Response.json(error('service_unconfigured'), { status: 503 });
 
-function authorize(req: Request, password: string | undefined): Response | null {
+async function authorize(req: Request, password: string | undefined): Promise<Response | null> {
   const url = new URL(req.url);
   const local = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
   if (
@@ -38,15 +38,16 @@ function authorize(req: Request, password: string | undefined): Response | null 
   )
     return noService();
 
-  const expected = encoder.encode('Basic ' + btoa('garden:' + password));
-  const supplied = encoder.encode(req.headers.get('Authorization') ?? '');
-  if (supplied.length !== expected.length || !crypto.subtle.timingSafeEqual(supplied, expected)) {
-    return Response.json(error('unauthorized'), {
-      status: 401,
-      headers: { 'WWW-Authenticate': 'Basic realm="PlantCare"' },
-    });
-  }
-  return null;
+  // This request brings the password with it.
+  if (req.method === 'POST' && url.pathname === '/signin') return null;
+  if (sameText(req.headers.get('Authorization') ?? '', 'Basic ' + btoa('garden:' + password))) return null;
+  if (await hasSession(req, password)) return null;
+  if (wantsPage(req)) return signInPage();
+  // Browsers send Sec-Fetch-Mode. Only scripts get a password challenge.
+  const headers: HeadersInit = req.headers.has('Sec-Fetch-Mode')
+    ? {}
+    : { 'WWW-Authenticate': 'Basic realm="PlantCare"' };
+  return Response.json(error('unauthorized'), { status: 401, headers });
 }
 
 // The web client gives up at 30 seconds.
@@ -80,7 +81,7 @@ function scaleConfidence(content: string): string {
 }
 
 app.use('*', async (c, next) => {
-  const denied = authorize(c.req.raw, c.env.PILOT_PASSWORD);
+  const denied = await authorize(c.req.raw, c.env.PILOT_PASSWORD);
   if (denied) c.res = denied;
   else await next();
   c.header('Cache-Control', 'private, no-store');
@@ -102,9 +103,14 @@ app.use('*', async (c, next) => {
   );
 });
 
-// The service worker answers `/` from its cache, so it cannot prompt for
-// credentials. This uncached path runs the check above, then returns to the app.
+// The service worker answers `/` from its cache, so it cannot show the sign-in
+// page. This uncached path runs the check above, then returns to the app.
 app.get('/signin', (c) => c.redirect('/'));
+app.post(
+  '/signin',
+  bodyLimit({ maxSize: 4096, onError: (c) => c.json(error('form_too_large'), 413) }),
+  (c) => signIn(c, c.env.PILOT_PASSWORD),
+);
 app.get('/health', (c) => c.json({ ok: true, service: 'plantcare-web' }));
 
 app.use('/api/*', async (c, next) => {

@@ -11,7 +11,7 @@ bun run web:check
 bun run web:dev --port 8794
 ```
 
-Open http://127.0.0.1:8794/ in a clean profile. Sign in as `garden` with the temporary password printed in the terminal. A restart generates a new password. Hosted requests reject local preview passwords. The local Worker disables AI calls. Use a test plant and synthetic area for weather. Place search sends a US ZIP to Zippopotam.us. Town names go to Open-Meteo, as do codes that Zippopotam.us cannot resolve. The forecast service receives approximate coordinates.
+Open http://127.0.0.1:8794/ in a clean profile. Sign in with the temporary password printed in the terminal. A restart generates a new password. Hosted requests reject local preview passwords. The local Worker disables AI calls. Use a test plant and synthetic area for weather. Place search sends a US ZIP to Zippopotam.us. Town names go to Open-Meteo, as do codes that Zippopotam.us cannot resolve. The forecast service receives approximate coordinates.
 
 The app uses the native project's local font packages and portable watering and species modules. No additional browser runtime dependencies are needed. Rebuild with `bun run web:build` after source edits. Close all tabs for this origin and reopen to activate a new service worker. The build prints the shell hash. In browser storage it appears as the suffix of the PlantCare cache name.
 

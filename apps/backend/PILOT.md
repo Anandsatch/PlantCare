@@ -15,7 +15,7 @@ bun ../web/build.ts
 bun run dev:pilot --port 8794
 ```
 
-At `http://127.0.0.1:8794/`, sign in as `garden` with the temporary password
+At `http://127.0.0.1:8794/`, sign in with the temporary password
 printed in the interactive terminal. The launcher generates a new password
 on each start and disables inference. Hosted requests reject all passwords
 with the reserved `local-only-` prefix. The local launcher uses Wrangler's
@@ -28,12 +28,16 @@ so use synthetic locations. Run the tests for mocked success and error paths.
 
 - `wrangler.pilot.toml` sends every request through the Worker before assets.
   A missing or invalid password configuration returns 503. Missing or wrong
-  credentials return 401. Basic authentication is for one tester on HTTPS.
+  credentials return 401. Opening a page without a session shows a sign-in form,
+  because an iPhone Home Screen app never shows the browser's password prompt.
+  The right password sets a signed, HttpOnly cookie for a year. Changing
+  `PILOT_PASSWORD` ends every session. Scripts can use Basic authentication
+  as `garden`. Access is for one tester on HTTPS.
   It protects network requests. Previously cached UI and device storage may
   remain available offline after password rotation. Use a trusted device.
 - The Worker accepts GET `/health` and GET `/api/weather?lat=…&lon=…`.
-  GET `/signin` prompts for credentials and returns to the app. The offline
-  shell uses it because its cached pages cannot trigger a sign-in.
+  GET `/signin` shows the sign-in form, or returns to the app if already signed
+  in. The offline shell uses it because its cached pages cannot show the form.
   POST `/api/identify` and POST `/api/diagnose` require `X-Device-Id`
   (8–128 characters) and a multipart `image` file. The device ID has no
   authority over access or limits. The maximum envelope is 9 MiB, the file

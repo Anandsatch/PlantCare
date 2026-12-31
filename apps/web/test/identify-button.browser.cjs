@@ -2,6 +2,7 @@
 // Start the private pilot Worker locally first. This test never calls a provider.
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
+const { signIn } = require('./sign-in.cjs');
 
 const testId = process.env.PLANTCARE_TEST_ID;
 assert.ok(testId, 'Run the preview and tests with the same PLANTCARE_TEST_ID.');
@@ -36,11 +37,11 @@ async function run() {
   const browser = await chromium.launch({ channel: 'chrome', headless: true });
   try {
     const context = await browser.newContext({
-      httpCredentials: { origin: base.origin, username: 'garden', password: 'local-only-' + testId },
       viewport: { width: 390, height: 844 },
       hasTouch: true,
       serviceWorkers: 'block',
     });
+    await signIn(context, base, testId);
     const calls = [];
     const errors = [];
     // Each identify request takes the next step: 'ok', 'limit' (429) or 'hold' (waits for release).
