@@ -97,7 +97,7 @@ A plant the server lists as removed stays removed, even if a device still has an
 
 **Open forms.** New data must not redraw a page while someone is typing. Show it when they leave the form.
 
-**A restored server.** The storage has no restore command yet. It is needed before step 4 is released. Restoring an earlier point must assign a new garden ID. Devices then treat it as a first connection, so newer plants on a device are added back. A plant removed after the restored point also returns, and can be removed again.
+**A restored server.** `POST /api/garden/restore` puts the garden back to a time in the past 30 days. The [service runbook](../apps/backend/PILOT.md) has the command. It assigns a new garden ID. Devices then treat it as a first connection, so newer plants on a device are added back. A plant removed after the restored point also returns, and can be removed again.
 
 ## Safety and privacy
 

@@ -62,6 +62,17 @@ so use synthetic locations. Run the tests for mocked success and error paths.
   current version. Fields the server doesn't know are refused, so release the server
   before an app that sends new ones. Unused photos and the data of removed plants are
   deleted after 30 days, the next time something is saved.
+- To put the shared garden back as it was at a time in the past 30 days, save a backup file from
+  the app first, then run this. `curl` asks for the password.
+
+  ```sh
+  curl -u garden --json '{"to":"2027-01-15T09:00:00-05:00"}' "$PILOT_URL/api/garden/restore"
+  ```
+
+  The answer holds the number of plants and an `undo` text. Keep it. Send it as `to` to go back.
+  The garden gets a new ID, so each device adds back any plant or history the restored garden lacks. A
+  plant removed after that time returns. If the answer is `restored_without_new_id` or the
+  connection breaks off, send `{"to":"renew"}` right away. It only assigns the new ID. Local previews can't restore, because Cloudflare keeps no history there.
 - Each image request first asks Google's free Gemini Flash-Lite models directly, at
   most 8 seconds each. A Google request can't carry a price cap, so use a key from
   a project with billing off. Google may use free-tier photos to improve its
