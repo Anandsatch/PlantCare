@@ -123,8 +123,8 @@ Steps 1 and 4 both touch removal. Until step 4, removing a plant only affects th
 - Merge tests with random sequences of changes on two devices, in any order, with repeated and lost replies. Both must end up the same with no history lost.
 - A device whose garden storage was cleared gets every plant back and removes none from the server.
 - A browser test with two separate profiles: first connection, both offline, both edit one plant, undo, remove, expired session, server failure partway, full storage.
-- Processing time for the largest allowed photo and a plant with ten years of waterings, on the live Worker with test data.
-- A practice run of restoring the server to an earlier point.
+- Processing time for the largest allowed photo and a plant with ten years of waterings, on the live Worker with test data. Done 2026-12-31 on a temporary copy: at most 5 ms in the Worker.
+- A practice run of restoring the server to an earlier point. Done 2026-12-31 on the same copy, with the undo and two devices adding back newer plants.
 - On the iPhone: Safari and the Home Screen app show the same garden, then again after Airplane Mode changes in both.
 
 ## Decisions

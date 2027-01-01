@@ -108,8 +108,9 @@ export class Garden extends DurableObject<PilotEnv> {
         if (!isBookmark && !(time < Date.now() && time > Date.now() - KEEP_MS)) return fail(400, 'invalid_time');
         const undo = await storage.onNextSessionRestoreBookmark(isBookmark ? to : await storage.getBookmarkForTime(time));
         return Response.json({ ok: true, undo });
-      } catch {
-        return fail(501, 'restore_unavailable');
+      } catch (error) {
+        // Such as a time before the garden existed.
+        return fail(501, 'restore_unavailable', { reason: String(error) });
       }
     }
     if (step === '/restart') this.ctx.abort('Restoring the garden');

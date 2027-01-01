@@ -72,7 +72,10 @@ so use synthetic locations. Run the tests for mocked success and error paths.
   The answer holds the number of plants and an `undo` text. Keep it. Send it as `to` to go back.
   The garden gets a new ID, so each device adds back any plant or history the restored garden lacks. A
   plant removed after that time returns. If the answer is `restored_without_new_id` or the
-  connection breaks off, send `{"to":"renew"}` right away. It only assigns the new ID. Local previews can't restore, because Cloudflare keeps no history there.
+  connection breaks off, send `{"to":"renew"}` right away. It only assigns the new ID. Cloudflare restores to
+  its own save points, so expect a state a minute or more before the time you ask for. An `undo` is exact.
+  If the answer is `restore_unavailable`, nothing changed and `reason` says why, such as a time before the
+  garden existed. Local previews can't restore, because Cloudflare keeps no history there.
 - Each image request first asks Google's free Gemini Flash-Lite models directly, at
   most 8 seconds each. A Google request can't carry a price cap, so use a key from
   a project with billing off. Google may use free-tier photos to improve its

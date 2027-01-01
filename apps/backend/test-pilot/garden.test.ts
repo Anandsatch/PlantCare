@@ -167,7 +167,9 @@ describe('Shared garden storage', () => {
     // First, because the stand-ins below stay until the storage restarts.
     it('says so where restoring is not available', async () => {
       const { garden } = await list();
-      expect((await restore({ to: new Date(Date.now() - DAY).toISOString() })).status).toBe(501);
+      const res = await restore({ to: new Date(Date.now() - DAY).toISOString() });
+      expect(res.status).toBe(501);
+      expect(await res.json()).toMatchObject({ message: 'restore_unavailable', reason: expect.stringContaining('Error') });
       expect((await list()).garden).toBe(garden);
     });
 
