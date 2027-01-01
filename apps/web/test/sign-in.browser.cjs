@@ -106,9 +106,25 @@ async function run() {
           }),
         [database, table],
       );
+    // Drafts for signing in only. A plant left unfinished on Add a plant is kept on purpose.
+    const drafts = () =>
+      page.evaluate(
+        () =>
+          new Promise((resolve, reject) => {
+            const open = indexedDB.open('plantcare-draft');
+            open.onerror = () => reject(open.error);
+            open.onsuccess = () => {
+              const request = open.result.transaction('drafts').objectStore('drafts').get('current');
+              request.onsuccess = () => {
+                open.result.close();
+                resolve(request.result ? [{ id: request.result.id }] : []);
+              };
+            };
+          }),
+      );
     const noDraft = async () => {
-      for (let i = 0; i < 30 && (await records('plantcare-draft', 'drafts')).length; i++) await page.waitForTimeout(50);
-      assert.deepEqual(await records('plantcare-draft', 'drafts'), []);
+      for (let i = 0; i < 30 && (await drafts()).length; i++) await page.waitForTimeout(50);
+      assert.deepEqual(await drafts(), []);
     };
     const button = (name) => page.getByRole('button', { name, exact: true });
     const pickPhoto = async () => {
@@ -188,16 +204,19 @@ async function run() {
     await page.goto(base.origin + '/');
     await page.getByRole('heading', { name: 'My garden' }).waitFor();
 
-    // Cancelling removes it too.
-    await fill('Not kept');
+    // Leaving removes it too. What was entered waits on Add a plant instead.
+    await fill('Not yet');
     await signIn();
     await page.getByText('Welcome back.').waitFor();
     await page.locator('a.back').click();
     await page.getByRole('heading', { name: 'My garden' }).waitFor();
     await noDraft();
     await page.locator('a[href="#/add"]').first().click();
+    await page.getByText('We kept what you entered last time.').waitFor();
+    assert.equal(await page.locator('#name').inputValue(), 'Not yet');
+    await button('Start over').click();
+    await page.locator('#kept').waitFor({ state: 'detached' });
     assert.equal(await page.locator('#name').inputValue(), '');
-    assert.equal(await page.locator('#kept').count(), 0);
 
     // A health check returns to the same plant with its photo.
     await page.goto(base.origin + '/#/check/' + plant.id);
@@ -219,6 +238,8 @@ async function run() {
     // Leaving while the draft is being saved cancels the sign-in and keeps nothing.
     const slowDraft = (ms) =>
       page.evaluate((ms) => {
+        // WebKit can drop a replaced method with its object unless something holds on to it.
+        window.heldDatabase = indexedDB;
         const open = indexedDB.open.bind(indexedDB);
         indexedDB.open = (name, version) => {
           if (name !== 'plantcare-draft') return open(name, version);
@@ -260,6 +281,7 @@ async function run() {
     // Storage that never answers at launch doesn't hold up the garden.
     const stuck = await context.newPage();
     await stuck.addInitScript(() => {
+      window.heldDatabase = indexedDB;
       const open = indexedDB.open.bind(indexedDB);
       indexedDB.open = (name, version) => (name === 'plantcare-draft' ? {} : open(name, version));
     });
@@ -284,7 +306,7 @@ async function run() {
     );
     await page.locator('a.back').click();
     await page.waitForTimeout(300);
-    assert.equal((await records('plantcare-draft', 'drafts'))[0].id, 'newer');
+    assert.equal((await drafts())[0].id, 'newer');
     // That one is for a plant that no longer exists. Its photo can still be checked.
     await page.goto('about:blank');
     await page.goto(base.origin + '/');
@@ -298,6 +320,7 @@ async function run() {
     await signIn();
     await page.getByText('Welcome back.').waitFor();
     await page.evaluate(() => {
+      window.heldDatabase = indexedDB;
       const open = indexedDB.open.bind(indexedDB);
       indexedDB.open = (name, version) => {
         if (name === 'plantcare-draft') throw new Error('unavailable');
@@ -316,6 +339,7 @@ async function run() {
     await fill('Full phone');
     const before = signIns;
     await page.evaluate(() => {
+      window.heldDatabase = indexedDB;
       const open = indexedDB.open.bind(indexedDB);
       indexedDB.open = (name, version) => {
         if (name === 'plantcare-draft') throw new Error('full');

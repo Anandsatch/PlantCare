@@ -351,6 +351,350 @@ const checks = {
     const [saved] = await store(page);
     assert.deepEqual([saved.name, saved.interval, saved.photo], ['Changed', 12, true]);
   },
+  async 'a half-entered plant waits until it is saved or cleared'({ page, context }) {
+    const fill = async () => {
+      await go(page, '#/add', '#create');
+      await page.fill('#name', 'Half');
+      await page.selectOption('#species', 'pothos');
+      await page.getByLabel('Outdoors').check();
+      await page.getByLabel('Yesterday').check();
+      await page.getByLabel('Photo library').setInputFiles(await picture(page));
+      await page.getByRole('button', { name: 'Replace' }).waitFor();
+      await page.waitForTimeout(100);
+    };
+    const kept = async () => {
+      await text(page, 'We kept what you entered last time.');
+      assert.equal(await page.inputValue('#name'), 'Half');
+      assert.equal(await page.inputValue('#species'), 'pothos');
+      assert.ok(await page.getByLabel('Outdoors').isChecked());
+      assert.ok(await page.getByLabel('Yesterday').isChecked());
+      assert.ok(await page.locator('.pc-photo img').isVisible());
+    };
+    const blank = async () => {
+      await page.locator('#create').waitFor();
+      assert.equal(await page.inputValue('#name'), '');
+      assert.equal(await page.locator('#kept').count(), 0);
+      assert.equal(await page.locator('.pc-photo img').isVisible(), false);
+    };
+    await fill();
+    await go(page, '#/', '.welcome');
+    await go(page, '#/add', '#create');
+    await kept();
+    await page.clock.runFor(500);
+    await page.reload();
+    await kept();
+    // Opening the app shows the garden, not the form.
+    await page.goto('about:blank');
+    await page.goto(base.href);
+    await page.getByRole('heading', { name: 'My garden' }).waitFor();
+    await go(page, '#/add', '#create');
+    await kept();
+    // Another tab offers it too, but not once it has been saved.
+    const other = await context.newPage();
+    await other.goto(base.href + '#/');
+    await other.locator('.welcome').waitFor();
+    await page.locator('#save').click();
+    await page.getByRole('heading', { name: 'Half' }).waitFor();
+    await go(other, '#/add', '#create');
+    assert.equal(await other.inputValue('#name'), '');
+    assert.equal((await store(page)).length, 1);
+    await go(page, '#/add', '#create');
+    await blank();
+    await page.reload();
+    await blank();
+    await fill();
+    await go(page, '#/', '.row');
+    await go(page, '#/add', '#create');
+    await page.getByRole('button', { name: 'Start over' }).click();
+    await page.locator('#kept').waitFor({ state: 'detached' });
+    await blank();
+    await page.reload();
+    await blank();
+    // Opening the page and leaving it keeps nothing.
+    await go(page, '#/', '.row');
+    await go(page, '#/add', '#create');
+    await blank();
+  },
+  async 'one unfinished plant in two tabs stays one'({ page, context }) {
+    await go(page, '#/add', '#create');
+    await page.fill('#name', 'First');
+    await page.selectOption('#species', 'pothos');
+    await page.clock.runFor(500);
+    const other = await context.newPage();
+    await other.goto(base.href + '#/add');
+    await text(other, 'We kept what you entered last time.');
+    // An untouched form elsewhere leaves the newer name alone.
+    await page.fill('#name', 'Second');
+    await page.clock.runFor(500);
+    await page.waitForTimeout(200);
+    await go(other, '#/', '.welcome');
+    await go(other, '#/add', '#create');
+    assert.equal(await other.inputValue('#name'), 'Second');
+    for (const tab of [page, other]) {
+      await tab.locator('#save').click();
+      await tab.getByRole('heading', { name: 'Second' }).waitFor();
+    }
+    assert.equal((await store(page)).length, 1);
+  },
+  async 'an unfinished plant keeps the newest of two edited forms'({ page, context }) {
+    await go(page, '#/add', '#create');
+    await page.fill('#name', 'Older');
+    await page.clock.runFor(500);
+    await page.waitForTimeout(200);
+    const other = await context.newPage();
+    await other.goto(base.href + '#/add');
+    await text(other, 'We kept what you entered last time.');
+    await other.fill('#name', 'Newer');
+    await other.clock.runFor(500);
+    await other.waitForTimeout(200);
+    await go(page, '#/', '.welcome');
+    await page.waitForTimeout(200);
+    await go(page, '#/add', '#create');
+    assert.equal(await page.inputValue('#name'), 'Newer');
+  },
+  async 'an unfinished plant saved elsewhere while signing in stays one'({ page, context }) {
+    await page.evaluate(() =>
+      localStorage.setItem('plantcare.garden-location.v1', JSON.stringify({ lat: 40, lon: -74, label: 'Home' })));
+    await reply(page, 'weather', 401, { ok: false });
+    await page.reload();
+    await go(page, '#/add', '#create');
+    await page.fill('#name', 'Single');
+    await page.selectOption('#species', 'pothos');
+    await page.clock.runFor(500);
+    await page.waitForTimeout(200);
+    const other = await context.newPage();
+    await other.goto(base.href);
+    await other.locator('.welcome').waitFor();
+    await go(other, '#/add', '#create');
+    // The first tab waits on the sign-in page while the other one saves.
+    let release;
+    const held = new Promise((resolve) => (release = resolve));
+    await context.route('**/signin', async (route) => {
+      await held;
+      await route.fallback();
+    });
+    await page.locator('#weather').click();
+    await page.locator('#settings').getByRole('link', { name: 'Sign in' }).click({ noWaitAfter: true });
+    await page.waitForTimeout(300);
+    await other.locator('#save').click();
+    await other.getByRole('heading', { name: 'Single' }).waitFor();
+    release();
+    await text(page, 'Welcome back. We kept what you entered.');
+    await page.locator('#save').click();
+    await page.getByRole('heading', { name: 'Single' }).waitFor();
+    assert.equal((await store(page)).length, 1);
+  },
+  async 'an unfinished plant changed elsewhere while signing in keeps the newer one'({ page, context }) {
+    await page.evaluate(() =>
+      localStorage.setItem('plantcare.garden-location.v1', JSON.stringify({ lat: 40, lon: -74, label: 'Home' })));
+    await reply(page, 'weather', 401, { ok: false });
+    await page.reload();
+    await go(page, '#/add', '#create');
+    await page.fill('#name', 'Older');
+    await page.clock.runFor(500);
+    await page.waitForTimeout(200);
+    const other = await context.newPage();
+    await other.goto(base.href);
+    await other.locator('.welcome').waitFor();
+    await go(other, '#/add', '#create');
+    assert.equal(await other.inputValue('#name'), 'Older');
+    let release;
+    const held = new Promise((resolve) => (release = resolve));
+    await context.route('**/signin', async (route) => {
+      await held;
+      await route.fallback();
+    });
+    await page.locator('#weather').click();
+    await page.locator('#settings').getByRole('link', { name: 'Sign in' }).click({ noWaitAfter: true });
+    await page.waitForTimeout(300);
+    // Leaving stores it at once. Moving the clock would wait for the first tab.
+    await other.fill('#name', 'Newer');
+    await go(other, '#/', '.welcome');
+    await other.waitForTimeout(200);
+    release();
+    await text(page, 'Welcome back. We kept what you entered.');
+    assert.equal(await page.inputValue('#name'), 'Newer');
+    await page.clock.runFor(500);
+    await page.waitForTimeout(200);
+    await go(other, '#/add', '#create');
+    assert.equal(await other.inputValue('#name'), 'Newer');
+  },
+  async 'starting over holds while the last change is still being stored'({ page }) {
+    await go(page, '#/add', '#create');
+    await page.fill('#name', 'Stored');
+    await page.clock.runFor(500);
+    await page.waitForTimeout(200);
+    await page.fill('#name', 'Stored later');
+    await page.evaluate(() => {
+      window.heldDatabase = indexedDB;
+      const open = indexedDB.open.bind(indexedDB);
+      // Only the next use of the draft storage waits.
+      indexedDB.open = (name, version) => {
+        if (name !== 'plantcare-draft' || window.release) return open(name, version);
+        const request = {};
+        window.release = () => {
+          const real = open(name, version);
+          real.onsuccess = () => {
+            request.result = real.result;
+            request.onsuccess();
+          };
+        };
+        return request;
+      };
+    });
+    await go(page, '#/', '.welcome');
+    await go(page, '#/add', '#create');
+    assert.equal(await page.inputValue('#name'), 'Stored later');
+    await page.getByRole('button', { name: 'Start over' }).click();
+    await page.waitForTimeout(300);
+    assert.equal(await page.inputValue('#name'), '');
+    await page.evaluate(() => window.release());
+    await page.waitForTimeout(300);
+    await page.reload();
+    await page.locator('#create').waitFor();
+    assert.equal(await page.inputValue('#name'), '');
+  },
+  async 'an unfinished plant emptied and entered again is kept'({ page }) {
+    await go(page, '#/add', '#create');
+    for (const name of ['First', '', 'Second']) {
+      await page.fill('#name', name);
+      await page.clock.runFor(500);
+      await page.waitForTimeout(200);
+    }
+    await go(page, '#/', '.welcome');
+    await go(page, '#/add', '#create');
+    assert.equal(await page.inputValue('#name'), 'Second');
+  },
+  async 'an unfinished plant emptied after signing in stays empty'({ page }) {
+    await page.evaluate(() =>
+      localStorage.setItem('plantcare.garden-location.v1', JSON.stringify({ lat: 40, lon: -74, label: 'Home' })));
+    await reply(page, 'weather', 401, { ok: false });
+    await page.reload();
+    await go(page, '#/add', '#create');
+    await page.fill('#name', 'Mistake');
+    await page.locator('#weather').click();
+    await page.locator('#settings').getByRole('link', { name: 'Sign in' }).click();
+    await text(page, 'Welcome back. We kept what you entered.');
+    assert.equal(await page.inputValue('#name'), 'Mistake');
+    await page.fill('#name', '');
+    await page.clock.runFor(500);
+    await page.waitForTimeout(200);
+    await page.reload();
+    await page.locator('#create').waitFor();
+    assert.equal(await page.inputValue('#name'), '');
+  },
+  async 'starting over waits while the plant is being saved'({ page }) {
+    await go(page, '#/add', '#create');
+    await page.fill('#name', 'Slow');
+    await page.selectOption('#species', 'pothos');
+    await go(page, '#/', '.welcome');
+    await go(page, '#/add', '#create');
+    await page.evaluate(() => {
+      window.heldDatabase = indexedDB;
+      const open = indexedDB.open.bind(indexedDB);
+      indexedDB.open = (name, version) => {
+        if (name !== 'plantcare-web') return open(name, version);
+        const request = { error: new Error('full') };
+        window.failSave = () => request.onerror();
+        return request;
+      };
+    });
+    await page.locator('#save').click();
+    await page.waitForFunction(() => window.failSave);
+    const startOver = page.getByRole('button', { name: 'Start over' });
+    assert.ok(await startOver.isDisabled());
+    await page.evaluate(() => window.failSave());
+    await text(page, /Couldn’t save on this device/);
+    assert.ok(await startOver.isEnabled());
+  },
+  async 'an unfinished plant opened again at once has its photo'({ page }) {
+    await go(page, '#/add', '#create');
+    await page.evaluate(() => {
+      const read = Blob.prototype.arrayBuffer;
+      Blob.prototype.arrayBuffer = async function () {
+        await new Promise((resolve) => (window.release = resolve));
+        return read.call(this);
+      };
+    });
+    await page.getByLabel('Photo library').setInputFiles(await picture(page));
+    await page.getByRole('button', { name: 'Replace' }).waitFor();
+    await go(page, '#/', '.welcome');
+    await page.evaluate(() => {
+      location.hash = '#/add';
+      setTimeout(() => window.release(), 0);
+    });
+    await page.clock.runFor(10);
+    await page.locator('#create').waitFor();
+    assert.ok(await page.locator('.pc-photo img').isVisible());
+  },
+  async 'an unfinished plant keeps a photo still being read, and the day that was meant'({ page }) {
+    await go(page, '#/add', '#create');
+    await page.getByLabel('Today').check();
+    await page.evaluate(() => {
+      const read = Blob.prototype.arrayBuffer;
+      Blob.prototype.arrayBuffer = async function () {
+        await new Promise((resolve) => (window.release = resolve));
+        return read.call(this);
+      };
+    });
+    await page.getByLabel('Photo library').setInputFiles(await picture(page));
+    await page.getByRole('button', { name: 'Replace' }).waitFor();
+    await page.clock.setFixedTime(new Date('2026-12-17T08:00:00-05:00'));
+    await go(page, '#/', '.welcome');
+    await page.evaluate(() => window.release());
+    await page.waitForTimeout(300);
+    await page.reload();
+    await go(page, '#/add', '#create');
+    assert.ok(await page.locator('.pc-photo img').isVisible());
+    assert.ok(await page.getByLabel('Yesterday').isChecked());
+  },
+  async 'an unfinished plant that could not be stored says so'({ page }) {
+    await go(page, '#/add', '#create');
+    await page.evaluate(() => {
+      // WebKit can drop a replaced method with its object unless something holds on to it.
+      window.heldDatabase = indexedDB;
+      const open = indexedDB.open.bind(indexedDB);
+      indexedDB.open = (name, version) => {
+        if (name === 'plantcare-draft') throw new Error('full');
+        return open(name, version);
+      };
+    });
+    await page.fill('#name', 'Half');
+    await go(page, '#/', '.welcome');
+    await go(page, '#/add', '#create');
+    await text(page, /couldn’t store it on this device/);
+    assert.equal(await page.inputValue('#name'), 'Half');
+    // Also when storage only gives up after the page has opened again.
+    await page.evaluate(() => {
+      const open = indexedDB.open;
+      indexedDB.open = (name, version) => (name === 'plantcare-draft' ? {} : open(name, version));
+    });
+    await page.fill('#name', 'Half again');
+    await go(page, '#/', '.welcome');
+    await go(page, '#/add', '#create');
+    await page.clock.runFor(3500);
+    await text(page, /couldn’t store it on this device/);
+    assert.equal(await page.inputValue('#name'), 'Half again');
+  },
+  async 'a slow double tap on Dry keeps the next step open'({ page }) {
+    await store(page, [plant(1)]);
+    await page.reload();
+    await page.locator('.row .chip').click();
+    const sheet = page.locator('#sheet');
+    await sheet.getByRole('button', { name: 'Check the soil first' }).click();
+    await page.waitForTimeout(600);
+    // The next step is shorter, so the second tap lands above it.
+    const box = await sheet.getByRole('button', { name: /^Dry/ }).boundingBox();
+    const at = [box.x + box.width / 2, box.y + 4];
+    await page.mouse.click(...at);
+    await sheet.getByText('Time to water').waitFor();
+    assert.ok((await sheet.boundingBox()).y > at[1], 'The second tap would land on the sheet');
+    await page.mouse.click(...at);
+    assert.ok(await sheet.isVisible());
+    await page.waitForTimeout(600);
+    await page.mouse.click(...at);
+    await sheet.waitFor({ state: 'hidden' });
+  },
   async 'place search messages are visible on a small screen'({ page }) {
     for (const size of [{ width: 320, height: 568 }, { width: 844, height: 390 }]) {
       await page.setViewportSize(size);

@@ -419,9 +419,13 @@ export const replacePlant = (id: string, expected: Plant | undefined, next: Plan
     },
     () => {},
   );
+/** Leaves a plant with this id as it is, because another tab saved the same entry first. */
 export const savePlant = (plant: Plant) =>
   transaction<void>('readwrite', (store) => {
-    store.add(plant);
+    const req = store.getKey(plant.id);
+    req.onsuccess = () => {
+      if (req.result === undefined) store.add(plant);
+    };
   });
 /** Does nothing if the plant is already gone. */
 export const deletePlant = (id: string) =>

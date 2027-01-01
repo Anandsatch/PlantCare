@@ -15,11 +15,11 @@ async function run() {
       : await chromium.launch({ channel: 'chrome' });
   try {
     const errors = [];
-    const device = async (signedIn = true) => {
+    const device = async (serviceWorkers = 'block') => {
       const context = await browser.newContext({
-        viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, serviceWorkers: 'block',
+        viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, serviceWorkers,
       });
-      if (signedIn) await signIn(context, base, testId, { shareGarden: true });
+      await signIn(context, base, testId, { shareGarden: true });
       const page = await context.newPage();
       page.setDefaultTimeout(8000);
       page.on('pageerror', (e) => {
@@ -194,8 +194,38 @@ async function run() {
     await row(fresh, 'Fern').waitFor();
     assert.deepEqual((await listed()).filter((p) => !p.removed).map((p) => p.id), [fern.id]);
 
+    // With its offline copy, the app opens without a connection, takes changes and shares them later.
+    // Playwright can't take a service worker offline in WebKit. garden.browser.cjs covers opening there.
+    if (process.env.ENGINE !== 'webkit') {
+      const phone = await device('allow');
+      await open(phone);
+      await row(phone, 'Fern').waitFor();
+      await settled(phone);
+      await phone.page.waitForFunction(() => !!navigator.serviceWorker.controller);
+      await phone.page.close();
+      await phone.context.setOffline(true);
+      phone.page = await phone.context.newPage();
+      phone.page.setDefaultTimeout(8000);
+      await phone.page.goto(base.origin + '/');
+      await row(phone, 'Fern').waitFor();
+      await phone.page.getByText('Offline. You can still add plants and log watering.').waitFor();
+      assert.equal(await phone.page.getByText('Offline launch unavailable').count(), 0);
+      assert.ok(await row(phone, 'Fern').locator('img').evaluate((img) => img.decode().then(() => img.naturalWidth === 64)));
+      await phone.page.goto(base.origin + '/#/edit/' + fern.id);
+      await phone.page.fill('#name', 'Fern offline');
+      await phone.page.click('#save');
+      await phone.page.getByRole('heading', { name: 'Fern offline' }).waitFor();
+      await phone.page.goto(base.origin + '/#/');
+      await line(phone).getByText('1 plant has changes waiting.').waitFor();
+      await take(phone, 'offline');
+      await phone.context.setOffline(false);
+      await settled(phone);
+      await look(fresh);
+      await row(fresh, 'Fern offline').waitFor();
+    }
+
     assert.deepEqual(errors, []);
-    console.log('PASS · Shared garden: first connection, photo, both offline, open form, both edit, remove, server failure, session, new phone, cleared storage');
+    console.log('PASS · Shared garden: first connection, photo, both offline, open form, both edit, remove, server failure, session, new phone, cleared storage, opening offline');
   } finally {
     await browser.close();
   }
