@@ -27,6 +27,29 @@ const describe = (row: Row) => ({
   plant: row.data === null ? null : (JSON.parse(row.data) as SharedPlant),
 });
 
+/**
+ * Put the garden back as it was at `to`: a time in the past 30 days, or the `undo` text from an earlier
+ * restore. The garden gets a new ID, so each device adds back what it has that the restored one lacks.
+ */
+export async function restoreGarden(open: () => DurableObjectStub, to: unknown): Promise<Response> {
+  const step = (name: string, body?: string) => open().fetch('https://restore/' + name, { method: 'POST', body });
+  let undo: string | undefined;
+  // `renew` repeats only the last step. Restoring again could drop what devices have sent since.
+  if (to !== 'renew') {
+    const prepared = await step('prepare', JSON.stringify({ to: to ?? null }));
+    if (!prepared.ok) return prepared;
+    ({ undo } = (await prepared.json()) as { undo: string });
+    // The storage changes only when the object restarts, which also breaks off this request.
+    await step('restart').catch(() => {});
+  }
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const renewed = await step('renew').catch(() => null);
+    if (renewed?.ok) return Response.json({ ok: true, undo, ...((await renewed.json()) as object) });
+    await new Promise((resolve) => setTimeout(resolve, 200 * (attempt + 1)));
+  }
+  return fail(500, 'restored_without_new_id', { undo });
+}
+
 export class Garden extends DurableObject<PilotEnv> {
   private readonly sql: SqlStorage;
 
@@ -46,6 +69,8 @@ export class Garden extends DurableObject<PilotEnv> {
   async fetch(request: Request): Promise<Response> {
     const { pathname, searchParams } = new URL(request.url);
     const { method } = request;
+    // Only `restoreGarden` can ask for these. Requests from outside always start with /api/garden.
+    if (!pathname.startsWith('/api/')) return this.restore(pathname, request);
     if (pathname === '/api/garden') {
       if (method !== 'GET') return fail(405, 'invalid_method');
       const since = searchParams.has('since') ? fromQuery(searchParams.get('since')) : 0;
@@ -70,6 +95,29 @@ export class Garden extends DurableObject<PilotEnv> {
       return fail(405, 'invalid_method');
     }
     return fail(404, 'not_found');
+  }
+
+  private async restore(step: string, request: Request) {
+    const { storage } = this.ctx;
+    if (step === '/prepare') {
+      const { to } = (await request.json()) as { to: unknown };
+      try {
+        if (typeof to !== 'string') return fail(400, 'invalid_time');
+        const isBookmark = /^[0-9a-f]{8}-[0-9a-f]{8}-[0-9a-f]{8}-[0-9a-f]{32}$/.test(to);
+        const time = Date.parse(to);
+        if (!isBookmark && !(time < Date.now() && time > Date.now() - KEEP_MS)) return fail(400, 'invalid_time');
+        const undo = await storage.onNextSessionRestoreBookmark(isBookmark ? to : await storage.getBookmarkForTime(time));
+        return Response.json({ ok: true, undo });
+      } catch {
+        return fail(501, 'restore_unavailable');
+      }
+    }
+    if (step === '/restart') this.ctx.abort('Restoring the garden');
+    if (step !== '/renew') return fail(404, 'not_found');
+    const garden = crypto.randomUUID();
+    this.sql.exec('UPDATE meta SET garden = ?', garden);
+    const { plants } = this.sql.exec<{ plants: number }>('SELECT count(*) AS plants FROM plants WHERE removed_at IS NULL').one();
+    return Response.json({ garden, plants });
   }
 
   private list(since: number) {

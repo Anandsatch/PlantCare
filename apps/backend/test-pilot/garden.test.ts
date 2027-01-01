@@ -150,6 +150,74 @@ describe('Shared garden storage', () => {
     expect(((await (await send('GET', '/plants/' + ID)).json()) as any).plant.waterings).toEqual(waterings);
   });
 
+  describe('restoring an earlier point', () => {
+    const restore = (body: unknown, headers: Record<string, string> = auth) => send('POST', '/restore', JSON.stringify(body), headers);
+    const mark = '0000007b-0000b26e-00001538-0c3e87bb37b3db5cc52eedb93cd3b96b';
+    /** The local runtime can't restore. These stand in for Cloudflare's two calls. */
+    async function pretend() {
+      const calls: unknown[] = [];
+      const ns = (env as unknown as PilotEnv).GARDEN;
+      await runInDurableObject(ns.get(ns.idFromName('garden')), (_, state) => {
+        state.storage.getBookmarkForTime = async (time) => (calls.push(time), mark);
+        state.storage.onNextSessionRestoreBookmark = async (bookmark) => (calls.push(bookmark), 'undo-text');
+      });
+      return calls;
+    }
+
+    // First, because the stand-ins below stay until the storage restarts.
+    it('says so where restoring is not available', async () => {
+      const { garden } = await list();
+      expect((await restore({ to: new Date(Date.now() - DAY).toISOString() })).status).toBe(501);
+      expect((await list()).garden).toBe(garden);
+    });
+
+    it('restarts the storage and gives the garden a new ID', async () => {
+      await put(0);
+      const before = await list();
+      const calls = await pretend();
+      const at = new Date(Date.now() - DAY).toISOString();
+      const res = await restore({ to: at });
+      expect(res.status).toBe(200);
+      const after = await list();
+      expect(await res.json()).toEqual({ ok: true, undo: 'undo-text', garden: after.garden, plants: 1 });
+      expect(after.garden).not.toBe(before.garden);
+      expect(after.plants).toEqual(before.plants);
+      expect(calls).toEqual([Date.parse(at), mark]);
+      expect((await list()).garden).toBe(after.garden);
+    });
+
+    it('can repeat only the new ID', async () => {
+      await put(0);
+      const calls = await pretend();
+      const before = await list();
+      const res = await restore({ to: 'renew' });
+      const after = await list();
+      expect(await res.json()).toEqual({ ok: true, garden: after.garden, plants: 1 });
+      expect(after.garden).not.toBe(before.garden);
+      expect(calls).toEqual([]);
+    });
+
+    it('takes the undo text from an earlier restore', async () => {
+      const calls = await pretend();
+      expect((await restore({ to: mark })).status).toBe(200);
+      expect(calls).toEqual([mark]);
+    });
+
+    it('refuses other times, pages and methods, and changes nothing', async () => {
+      const calls = await pretend();
+      const { garden } = await list();
+      const times = [undefined, null, 5, '', 'yesterday', new Date(Date.now() + DAY).toISOString(), new Date(Date.now() - 31 * DAY).toISOString()];
+      for (const to of times) expect((await restore({ to })).status, String(to)).toBe(400);
+      expect((await send('POST', '/restore', '{')).status).toBe(400);
+      expect((await restore({ to: mark }, { ...auth, 'Sec-Fetch-Mode': 'cors' })).status).toBe(403);
+      expect((await restore({ to: mark }, {})).status).toBe(401);
+      expect((await send('GET', '/restore')).status).toBe(404);
+      for (const step of ['renew', 'restart', 'prepare']) expect((await send('POST', '/' + step, '{}')).status).toBe(404);
+      expect(calls).toEqual([]);
+      expect((await list()).garden).toBe(garden);
+    });
+  });
+
   describe('photos', () => {
     it('stores and returns the exact bytes, up to the largest the app allows', async () => {
       for (const size of [300, 3 * 1024 * 1024]) {

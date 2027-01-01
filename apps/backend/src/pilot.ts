@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { Env } from './env';
-import { MAX_GARDEN_BODY } from './garden';
+import { MAX_GARDEN_BODY, restoreGarden } from './garden';
 import { callGemini, callPilotVision, GEMINI_MODELS } from './llm/openrouter';
 import { approveNextCheck, carePrompt, onlyFromRecords, readCare } from './llm/care';
 import {
@@ -144,6 +144,15 @@ app.use('/api/*', async (c, next) => {
 });
 
 app.route('/api/weather', weatherRoute);
+// For the owner's own use from a terminal. See PILOT.md. A signed-in page can't ask for this.
+app.post('/api/garden/restore', bodyLimit({ maxSize: 1024, onError: (c) => c.json(error('too_large'), 413) }), async (c) => {
+  if (c.req.header('Sec-Fetch-Mode')) return c.json(error('forbidden'), 403);
+  const ns = c.env.GARDEN;
+  if (!ns) return noService();
+  const body = (await c.req.json().catch(() => null)) as { to?: unknown } | null;
+  const res = await restoreGarden(() => ns.get(ns.idFromName('garden')), body?.to);
+  return new Response(res.body, res);
+});
 app.all(
   '/api/garden/*',
   bodyLimit({ maxSize: MAX_GARDEN_BODY, onError: (c) => c.json(error('too_large'), 413) }),
