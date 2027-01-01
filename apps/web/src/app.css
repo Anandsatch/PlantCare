@@ -503,6 +503,9 @@ button.chip {
 .error:empty {
   display: none;
 }
+#startOver {
+  margin-bottom: 0.35rem;
+}
 #install {
   margin-top: 0.75rem;
 }

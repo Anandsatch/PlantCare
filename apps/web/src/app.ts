@@ -1,5 +1,5 @@
 import { mountBackup } from './backup';
-import { clearDraft, dateAnswer, readAnswer, readDraft, saveDraft, type Draft } from './draft';
+import { clearDraft, dateAnswer, readAnswer, readDraft, saveDraft, type Draft, type Slot } from './draft';
 import {
   activeAdjustment,
   activeSoilCheck,
@@ -120,23 +120,73 @@ let started = false;
 let message = '';
 /** The kept draft this page belongs to. Leaving the page drops the draft. */
 let held: Pick<Draft, 'id' | 'page'> | null = null;
-const FINISHED = 'plantcare.finished-draft';
+const FINISHED: Record<Slot, string> = {
+  current: 'plantcare.finished-draft',
+  unfinished: 'plantcare.finished-plant',
+};
 /** Remembers the draft as finished first. If removing it fails, the next launch skips it and tries again. */
-async function discard(id: string) {
+function markFinished(id: string, slot: Slot) {
   try {
-    localStorage.setItem(FINISHED, id);
+    localStorage.setItem(FINISHED[slot], id);
   } catch {
-    // Removing it below is enough.
+    // Removing it is enough.
   }
-  await clearDraft(id).catch(() => {});
 }
-function isFinished(id: string) {
+async function discard(id: string, slot: Slot = 'current') {
+  markFinished(id, slot);
+  await clearDraft(id, slot).catch(() => {});
+}
+function isFinished(id: string, slot: Slot = 'current') {
   try {
-    return localStorage.getItem(FINISHED) === id;
+    return localStorage.getItem(FINISHED[slot]) === id;
   } catch {
     return false;
   }
 }
+/** A plant that was being added when the person left. Offered the next time they open Add a plant. */
+let unfinished: Draft | undefined;
+let storing: Promise<unknown> = Promise.resolve();
+/** The latest copy is only in memory: still being stored, or it couldn't be. */
+let unstored: false | 'storing' | 'failed' = false;
+function keepUnfinished(draft: Draft) {
+  unfinished = draft;
+  unstored = 'storing';
+  // One at a time and only the latest, so an older copy never lands last.
+  storing = storing.then(async () => {
+    if (unfinished !== draft) return;
+    const stored = await saveDraft(draft, 'unfinished').then(() => true, () => false);
+    if (unfinished !== draft) return;
+    unstored = stored ? false : 'failed';
+    // Add a plant may have opened again meanwhile.
+    const line = document.getElementById('kept');
+    if (line && (!stored || line.textContent === notStored)) line.textContent = stored ? keptText : notStored;
+  });
+}
+const keptText = 'We kept what you entered last time.';
+const notStored =
+  'We kept what you entered, but couldn’t store it on this device. Save the plant before you close PlantCare.';
+/** The photo of a form that was left, while it is still being read. */
+let photoReading: Promise<void> | undefined;
+/** Another tab may have a newer copy, or have finished it. */
+async function latestUnfinished() {
+  await photoReading;
+  if (!unstored) unfinished = await readDraft('unfinished', 1000).catch(() => unfinished);
+  if (unfinished && isFinished(unfinished.id, 'unfinished')) dropUnfinished(unfinished.id);
+}
+/** `finished` is false when the form was only emptied. The same entry can still go on. */
+function dropUnfinished(id: string, finished = true) {
+  // Now, not after a write that is still waiting. The page may open again before that.
+  if (finished) markFinished(id, 'unfinished');
+  if (unfinished?.id === id) {
+    unfinished = undefined;
+    unstored = 'storing';
+  }
+  storing = storing.then(async () => {
+    await clearDraft(id, 'unfinished').catch(() => {});
+    if (!unfinished) unstored = false;
+  });
+}
+const newer = (a: Draft, b: Draft) => (a.at ?? 0) > (b.at ?? 0);
 /** False if the person left while it was being saved. Nothing is kept then. */
 async function keepDraft(entry: Omit<Draft, 'id'>, stillHere: () => boolean) {
   const draft = { ...entry, id: crypto.randomUUID() };
@@ -459,8 +509,9 @@ function home() {
     const target = (event.target as Element).closest('button');
     const { act, feel } = target?.dataset ?? {};
     const p = plants.find((item) => item.id === chosen);
-    // A tap outside the sheet lands on the dialog itself.
-    if (event.target === sheet || act === 'close') return sheet.close();
+    if (act === 'close') return sheet.close();
+    // A tap outside the sheet lands on the dialog itself. So can a double tap, when the next step is shorter.
+    if (event.target === sheet && Date.now() >= quietUntil) return sheet.close();
     if (!p || busy || Date.now() < quietUntil) return;
     if (act === 'water') void markWatered([p.id]);
     else if (act === 'soil') {
@@ -614,12 +665,21 @@ function mountLastWatered(form: HTMLFormElement, saved?: { answer: string; day: 
   el('save').addEventListener('click', limit);
   return () => ({ answer: String(new FormData(form).get('watered') ?? ''), day: day.value });
 }
-function add(draft?: Draft) {
+/** `returned` is set after signing in again. Otherwise the draft is one they left unfinished. */
+function add(draft?: Draft, returned = false) {
   document.title = 'Add a plant · PlantCare';
   app.innerHTML =
     back() +
     '<h1>Add a plant</h1>' +
-    (draft ? '<p id="kept" role="status">Welcome back. We kept what you entered.</p>' : '') +
+    (draft
+      ? '<p id="kept" role="status">' +
+        (returned
+          ? 'Welcome back. We kept what you entered.'
+          : unstored === 'failed'
+            ? notStored
+            : keptText) +
+        '</p><button type="button" class="plain" id="startOver">Start over</button>'
+      : '') +
     (installed()
       ? ''
       : '<p id="install">Add PlantCare to your Home Screen before you save plants. A browser tab can erase your garden, and plants don’t move to the installed app.</p>') +
@@ -638,6 +698,18 @@ function add(draft?: Draft) {
   const form = el<HTMLFormElement>('create');
   const save = el<HTMLButtonElement>('save');
   let selectedPhoto = jpeg(draft?.photo);
+  // Ready before leaving, when there is no time to wait for them.
+  let photoBytes = draft?.photo ?? null;
+  // Also the plant's id, so saving it in two tabs still makes one plant.
+  const unfinishedId = draft?.plant?.id ?? crypto.randomUUID();
+  let over = false;
+  /** Something changed since it was last kept. */
+  let touched = false;
+  let changedAt = draft?.at ?? 0;
+  let lastKept: Draft | undefined;
+  // The day they meant when they answered. Today is another day after midnight.
+  let watered = draft?.plant?.watered ?? { answer: '', day: '' };
+  let timer: ReturnType<typeof setTimeout>;
   let selection = '';
   let autoFilled = false;
   let saving = false;
@@ -684,22 +756,67 @@ function add(draft?: Draft) {
     if (event.target !== species) renderCare();
   };
   renderCare();
-  keepPage = async (stillHere) => {
+  const entered = () => {
     const { species: slug, label, indoor } = record();
-    const entry = {
-      page: '/add',
-      photo: selectedPhoto && (await selectedPhoto.arrayBuffer()),
-      plant: {
-        name: name.value,
-        species: slug,
-        label,
-        fromPhoto: autoFilled,
-        outdoors: !indoor,
-        watered: dateAnswer(lastWatered()),
-      },
+    return {
+      id: unfinishedId,
+      name: name.value,
+      species: slug,
+      label,
+      fromPhoto: autoFilled,
+      outdoors: !indoor,
+      watered,
     };
-    return keepDraft(entry, stillHere);
   };
+  keepPage = async (stillHere) =>
+    keepDraft(
+      { page: '/add', photo: selectedPhoto && (await selectedPhoto.arrayBuffer()), at: changedAt, plant: entered() },
+      stillHere,
+    );
+  const keepNow = () => {
+    clearTimeout(timer);
+    // Without a change here, another tab may hold something newer.
+    if (over || !touched) return;
+    touched = false;
+    const plant = entered();
+    if (plant.name.trim() || plant.species || plant.outdoors || plant.watered.answer || selectedPhoto)
+      keepUnfinished((lastKept = { id: unfinishedId, page: '/add', photo: photoBytes, at: changedAt, plant }));
+    else {
+      if (unfinished?.id === unfinishedId) dropUnfinished(unfinishedId, false);
+      // The copy kept for signing in would bring it back.
+      void dropDraft();
+    }
+  };
+  const keepSoon = (at = Date.now()) => {
+    touched = true;
+    changedAt = at;
+    clearTimeout(timer);
+    timer = setTimeout(keepNow, 400);
+  };
+  const finish = () => {
+    over = true;
+    clearTimeout(timer);
+    dropUnfinished(unfinishedId);
+    void dropDraft();
+  };
+  form.addEventListener('input', (event) => {
+    const { name, id } = event.target as HTMLInputElement;
+    if (name === 'watered' || id === 'lastDay') watered = dateAnswer(lastWatered());
+    keepSoon();
+  });
+  // An iPhone can close a hidden app without another word.
+  const hidden = () => {
+    if (document.hidden) keepNow();
+  };
+  document.addEventListener('visibilitychange', hidden);
+  window.addEventListener('pagehide', keepNow);
+  // Unless another tab kept something newer meanwhile.
+  if (draft && returned && draft !== unfinished && !(unfinished && newer(unfinished, draft))) keepSoon(draft.at);
+  if (draft)
+    el('startOver').onclick = () => {
+      finish();
+      void route();
+    };
   const photos = mountPhotos(el('photos'), {
     mode: 'identify',
     initial: selectedPhoto,
@@ -714,6 +831,16 @@ function add(draft?: Draft) {
     },
     onPhoto: (blob) => {
       selectedPhoto = blob;
+      photoBytes = null;
+      const reading = blob?.arrayBuffer().then((bytes) => {
+        if (selectedPhoto !== blob) return;
+        photoBytes = bytes;
+        if (!over) keepSoon();
+        // They left before the photo was ready.
+        else if (lastKept && unfinished === lastKept) keepUnfinished((lastKept = { ...lastKept, photo: bytes }));
+      });
+      photoReading = reading?.catch(() => {});
+      keepSoon();
       if (autoFilled) {
         species.value = selection = '';
         autoFilled = false;
@@ -730,9 +857,16 @@ function add(draft?: Draft) {
       species.value = selection = match?.slug ?? slug;
       autoFilled = true;
       renderCare();
+      keepSoon();
     },
   });
-  cleanup = photos.dispose;
+  cleanup = () => {
+    keepNow();
+    over = true;
+    document.removeEventListener('visibilitychange', hidden);
+    window.removeEventListener('pagehide', keepNow);
+    photos.dispose();
+  };
   species.onchange = () => {
     if (species.value === '@photo') {
       species.value = selection;
@@ -755,12 +889,14 @@ function add(draft?: Draft) {
     }
     el('saveError').textContent = '';
     saving = save.disabled = true;
+    const startOver = document.querySelector<HTMLButtonElement>('#startOver');
+    if (startOver) startOver.disabled = true;
     try {
-      p.id = crypto.randomUUID();
+      p.id = unfinishedId;
       // WebKit can reject Blob values in private IndexedDB. Store only the sanitized bytes.
       p.photo = selectedPhoto ? await selectedPhoto.arrayBuffer() : null;
       await savePlant(withLastWatering(p, answer, day));
-      void dropDraft();
+      finish();
       // Best effort. The browser may decline, and the plant is already saved.
       void navigator.storage?.persist?.().catch(() => false);
       if (form.isConnected) location.replace('#/plant/' + p.id);
@@ -769,6 +905,7 @@ function add(draft?: Draft) {
       el('saveError').textContent = 'Couldn’t save on this device. Check storage space and try again.';
       saving = false;
       save.disabled = preparing;
+      if (startOver) startOver.disabled = false;
     }
   };
 }
@@ -1469,9 +1606,12 @@ async function route() {
   const here = () => location.hash.slice(1) || '/';
   let draft: Draft | undefined;
   if (!started) {
-    draft = await readDraft().catch(() => undefined);
+    const read = (slot: Slot) => readDraft(slot).catch(() => undefined);
+    const [current, left] = await Promise.all([read('current'), read('unfinished')]);
     if (seq !== loadId) return;
     started = true;
+    draft = current;
+    unfinished = left;
     if (draft && isFinished(draft.id)) {
       void discard(draft.id);
       draft = undefined;
@@ -1483,7 +1623,15 @@ async function route() {
   } else if (held && held.page !== here()) void dropDraft();
   const [, page, id] = location.hash.split('/');
   try {
-    if (page === 'add') add(draft);
+    if (page === 'add') {
+      const returned = !!draft;
+      if (!draft) await latestUnfinished();
+      else if (unfinished && isFinished(unfinished.id, 'unfinished')) dropUnfinished(unfinished.id);
+      if (seq !== loadId) return;
+      // The same plant may have been changed in another tab while signing in.
+      if (!draft || (unfinished && unfinished.id === draft.plant?.id && newer(unfinished, draft))) draft = unfinished;
+      add(draft, returned);
+    }
     else if (page === 'backup') backup();
     else if (page === 'check' && !id) diagnose(undefined, draft);
     else {
