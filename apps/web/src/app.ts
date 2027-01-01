@@ -509,8 +509,9 @@ function home() {
     const target = (event.target as Element).closest('button');
     const { act, feel } = target?.dataset ?? {};
     const p = plants.find((item) => item.id === chosen);
-    // A tap outside the sheet lands on the dialog itself.
-    if (event.target === sheet || act === 'close') return sheet.close();
+    if (act === 'close') return sheet.close();
+    // A tap outside the sheet lands on the dialog itself. So can a double tap, when the next step is shorter.
+    if (event.target === sheet && Date.now() >= quietUntil) return sheet.close();
     if (!p || busy || Date.now() < quietUntil) return;
     if (act === 'water') void markWatered([p.id]);
     else if (act === 'soil') {
@@ -780,7 +781,11 @@ function add(draft?: Draft, returned = false) {
     const plant = entered();
     if (plant.name.trim() || plant.species || plant.outdoors || plant.watered.answer || selectedPhoto)
       keepUnfinished((lastKept = { id: unfinishedId, page: '/add', photo: photoBytes, at: changedAt, plant }));
-    else if (unfinished?.id === unfinishedId) dropUnfinished(unfinishedId, false);
+    else {
+      if (unfinished?.id === unfinishedId) dropUnfinished(unfinishedId, false);
+      // The copy kept for signing in would bring it back.
+      void dropDraft();
+    }
   };
   const keepSoon = (at = Date.now()) => {
     touched = true;
@@ -884,6 +889,8 @@ function add(draft?: Draft, returned = false) {
     }
     el('saveError').textContent = '';
     saving = save.disabled = true;
+    const startOver = document.querySelector<HTMLButtonElement>('#startOver');
+    if (startOver) startOver.disabled = true;
     try {
       p.id = unfinishedId;
       // WebKit can reject Blob values in private IndexedDB. Store only the sanitized bytes.
@@ -898,6 +905,7 @@ function add(draft?: Draft, returned = false) {
       el('saveError').textContent = 'Couldn’t save on this device. Check storage space and try again.';
       saving = false;
       save.disabled = preparing;
+      if (startOver) startOver.disabled = false;
     }
   };
 }

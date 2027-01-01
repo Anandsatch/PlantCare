@@ -565,6 +565,48 @@ const checks = {
     await go(page, '#/add', '#create');
     assert.equal(await page.inputValue('#name'), 'Second');
   },
+  async 'an unfinished plant emptied after signing in stays empty'({ page }) {
+    await page.evaluate(() =>
+      localStorage.setItem('plantcare.garden-location.v1', JSON.stringify({ lat: 40, lon: -74, label: 'Home' })));
+    await reply(page, 'weather', 401, { ok: false });
+    await page.reload();
+    await go(page, '#/add', '#create');
+    await page.fill('#name', 'Mistake');
+    await page.locator('#weather').click();
+    await page.locator('#settings').getByRole('link', { name: 'Sign in' }).click();
+    await text(page, 'Welcome back. We kept what you entered.');
+    assert.equal(await page.inputValue('#name'), 'Mistake');
+    await page.fill('#name', '');
+    await page.clock.runFor(500);
+    await page.waitForTimeout(200);
+    await page.reload();
+    await page.locator('#create').waitFor();
+    assert.equal(await page.inputValue('#name'), '');
+  },
+  async 'starting over waits while the plant is being saved'({ page }) {
+    await go(page, '#/add', '#create');
+    await page.fill('#name', 'Slow');
+    await page.selectOption('#species', 'pothos');
+    await go(page, '#/', '.welcome');
+    await go(page, '#/add', '#create');
+    await page.evaluate(() => {
+      window.heldDatabase = indexedDB;
+      const open = indexedDB.open.bind(indexedDB);
+      indexedDB.open = (name, version) => {
+        if (name !== 'plantcare-web') return open(name, version);
+        const request = { error: new Error('full') };
+        window.failSave = () => request.onerror();
+        return request;
+      };
+    });
+    await page.locator('#save').click();
+    await page.waitForFunction(() => window.failSave);
+    const startOver = page.getByRole('button', { name: 'Start over' });
+    assert.ok(await startOver.isDisabled());
+    await page.evaluate(() => window.failSave());
+    await text(page, /Couldn’t save on this device/);
+    assert.ok(await startOver.isEnabled());
+  },
   async 'an unfinished plant opened again at once has its photo'({ page }) {
     await go(page, '#/add', '#create');
     await page.evaluate(() => {
@@ -633,6 +675,25 @@ const checks = {
     await page.clock.runFor(3500);
     await text(page, /couldn’t store it on this device/);
     assert.equal(await page.inputValue('#name'), 'Half again');
+  },
+  async 'a slow double tap on Dry keeps the next step open'({ page }) {
+    await store(page, [plant(1)]);
+    await page.reload();
+    await page.locator('.row .chip').click();
+    const sheet = page.locator('#sheet');
+    await sheet.getByRole('button', { name: 'Check the soil first' }).click();
+    await page.waitForTimeout(600);
+    // The next step is shorter, so the second tap lands above it.
+    const box = await sheet.getByRole('button', { name: /^Dry/ }).boundingBox();
+    const at = [box.x + box.width / 2, box.y + 4];
+    await page.mouse.click(...at);
+    await sheet.getByText('Time to water').waitFor();
+    assert.ok((await sheet.boundingBox()).y > at[1], 'The second tap would land on the sheet');
+    await page.mouse.click(...at);
+    assert.ok(await sheet.isVisible());
+    await page.waitForTimeout(600);
+    await page.mouse.click(...at);
+    await sheet.waitFor({ state: 'hidden' });
   },
   async 'place search messages are visible on a small screen'({ page }) {
     for (const size of [{ width: 320, height: 568 }, { width: 844, height: 390 }]) {
