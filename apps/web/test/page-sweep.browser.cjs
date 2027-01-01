@@ -759,7 +759,10 @@ async function run() {
           const page = await context.newPage();
           page.setDefaultTimeout(8000);
           const errors = [];
-          page.on('pageerror', (error) => errors.push(error.message));
+          page.on('pageerror', ({ message }) => {
+            // WebKit reports a request cut off by a reload this way. The app counts it as a lost connection.
+            if (!/api\/garden.* due to access control checks/.test(message)) errors.push(message);
+          });
           await page.goto(base.href);
           await page.locator('h1').waitFor();
           await check({ page, context });
