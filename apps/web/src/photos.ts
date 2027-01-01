@@ -221,10 +221,18 @@ export function interpretPhoto(mode: Mode, wire: unknown): Finding {
   };
 }
 
-function serviceError(status: number, mode: Mode) {
+/** The server allows a few checks a minute and a set number a day. Say which limit this is. */
+export function limitMessage(seconds: number, now = new Date()) {
+  if (!(seconds > 0)) return 'Photo limit reached. Try again later.';
+  if (seconds <= 60) return 'Too many photo checks at once. Try again in ' + Math.ceil(seconds) + ' seconds.';
+  const at = new Date(+now + seconds * 1000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+  return 'Photo limit reached for today. Try again after ' + at + '.';
+}
+
+function serviceError(status: number, mode: Mode, retryAfter = 0) {
   if (status === 401)
     return mode === 'identify' ? 'Sign in to identify this plant.' : 'Sign in to check this plant.';
-  if (status === 429 || status === 402) return 'Photo limit reached. Try again later.';
+  if (status === 429 || status === 402) return limitMessage(retryAfter);
   if (status === 504 || status === 408) return 'The check timed out. Tap to try again.';
   if ([400, 413, 415].includes(status)) return unreadable;
   return unavailable;
@@ -262,7 +270,7 @@ export async function analyzePhoto(
       // The pilot reports a busy provider as 503. Never surface provider text.
       const error = response.status === 503 ? await response.json().catch(() => null) : null;
       throw new PhotoError(
-        error?.message === 'provider_busy' ? busy : serviceError(response.status, mode),
+        error?.message === 'provider_busy' ? busy : serviceError(response.status, mode, Number(response.headers.get('Retry-After'))),
         response.status === 401,
       );
     }
