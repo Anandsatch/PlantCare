@@ -1,4 +1,5 @@
 import { MAX_PHOTO, must, readPlant, record } from '@plantcare/api-types/plant';
+import { bringBack } from './sync';
 import { localDay, onOtherTab, readGarden, restorePlants, type Plant } from './garden';
 
 const FORMAT = 'plantcare-backup';
@@ -88,18 +89,14 @@ const list = (items: Plant[], label: (p: Plant) => string) => {
   return ul;
 };
 
-/** `installed` is false in a browser tab, whose plants don't move to the Home Screen app. */
-export function mountBackup(host: HTMLElement, installed: boolean) {
+export function mountBackup(host: HTMLElement) {
   host.className = 'backup-page';
   host.innerHTML =
     '<section><h2>Back up</h2>' +
-    '<p>Your plants are saved only on this device. A backup file lets you bring them back if you lose it or change phones.</p>' +
+    '<p>Your plants are saved on this device and in your shared garden. Sign in on a new phone to get them back. A backup file is an extra copy, and the only way to bring back a removed plant.</p>' +
     '<p>The file holds your plant photos, names and history. It is not protected by a password, so anyone who has the file can see them. Your garden location and forecast settings are not included.</p>' +
     '<button type="button" class="primary" data-save disabled>Preparing…</button><p role="status"></p></section>' +
     '<section><h2>Restore</h2>' +
-    (installed
-      ? ''
-      : '<p>Add PlantCare to your Home Screen before you restore. Plants in a browser tab don’t move to the installed app.</p>') +
     '<p>Choose a backup file. You’ll see what’s in it before anything is saved.</p>' +
     '<button type="button" class="answer" data-choose>Choose a backup file</button>' +
     '<input type="file" accept=".json,application/json" aria-label="Backup file" hidden>' +
@@ -204,7 +201,7 @@ export function mountBackup(host: HTMLElement, installed: boolean) {
       '<div data-new><p>New, will be added</p></div>' +
       '<div data-existing><p>Already in your garden</p></div>' +
       '<label class="backup-replace"><input type="checkbox"><span>Replace the plants already in your garden' +
-      '<small>This replaces their current name, photo, settings and history with the ones in the file. You can’t undo it.</small></span></label>' +
+      '<small>This replaces their current name, photo, settings and history with the ones in the file, on every device. You can’t undo it.</small></span></label>' +
       '<button type="button" class="primary" data-confirm></button><button type="button" class="plain" data-cancel>Cancel</button>' +
       '<p class="error" role="alert"></p>';
     const find = <T extends HTMLElement>(selector: string) => preview.querySelector<T>(selector)!;
@@ -246,6 +243,7 @@ export function mountBackup(host: HTMLElement, installed: boolean) {
       restoring = confirm.disabled = replace.disabled = cancel.disabled = choose.disabled = true;
       find('.error').textContent = '';
       try {
+        await bringBack(incoming.map((p) => p.id));
         const result = await restorePlants(incoming, replace.checked);
         // Best effort, as when a plant is added.
         void navigator.storage?.persist?.().catch(() => false);

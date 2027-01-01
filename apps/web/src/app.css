@@ -576,12 +576,16 @@ input[type='radio'] {
 }
 #saveError:empty,
 #feedback:empty,
-#notice:empty {
+#notice:empty,
+#shared:empty {
   display: none;
 }
 #notice {
   padding: 1rem 0;
   border-bottom: 1px solid var(--tan);
+}
+#shared {
+  margin-top: 0.4rem;
 }
 #feedback {
   padding: 0.5rem 0;

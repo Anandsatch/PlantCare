@@ -51,6 +51,8 @@ async function run() {
       const req = route.request();
       const { origin, pathname } = new URL(req.url());
       if (origin !== base.origin) return route.abort();
+      // signIn answers for the shared garden.
+      if (pathname.startsWith('/api/garden')) return route.fallback();
       if (!pathname.startsWith('/api/')) return route.continue();
       try {
         assert.equal(pathname, '/api/identify');

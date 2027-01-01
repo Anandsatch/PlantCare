@@ -175,7 +175,7 @@ async function run() {
     // A new phone starts from the empty garden.
     const next = await phone({ viewport: { width: 320, height: 640 }, colorScheme: 'dark' });
     await link(next).click();
-    await next.getByText(/Add PlantCare to your Home Screen before you restore/).waitFor();
+    await next.getByText(/saved on this device and in your shared garden/).waitFor();
     // Nothing here is a usable backup, so nothing is previewed or saved.
     for (const [text, message] of [
       [backup.slice(0, -30), /damaged or isn’t a PlantCare backup/],
@@ -205,8 +205,9 @@ async function run() {
     await next.evaluate(() => {
       window.realPut = IDBObjectStore.prototype.put;
       let calls = 0;
-      IDBObjectStore.prototype.put = function (value) {
-        const request = window.realPut.call(this, value);
+      IDBObjectStore.prototype.put = function (...args) {
+        const request = window.realPut.apply(this, args);
+        if (this.name !== 'plants') return request;
         if (++calls === 2) this.transaction.abort();
         return request;
       };
