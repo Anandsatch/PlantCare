@@ -29,6 +29,8 @@ async function run() {
     await context.route('**/*', async (route) => {
       const { origin, pathname } = new URL(route.request().url());
       if (origin !== base.origin) return route.abort();
+      // signIn answers for the shared garden.
+      if (pathname.startsWith('/api/garden')) return route.fallback();
       if (!pathname.startsWith('/api/')) return route.continue();
       assert.equal(pathname, '/api/diagnose');
       sent = route.request().postDataBuffer()?.toString('latin1') ?? '';

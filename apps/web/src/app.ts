@@ -11,7 +11,6 @@ import {
   checkSoil,
   daysLate,
   deleteCheck,
-  deletePlant,
   dueAt,
   EARLIEST_DAY,
   editPlant,
@@ -24,6 +23,7 @@ import {
   readGarden,
   removeSavedWatering,
   restoreSoilCheck,
+  samePhoto,
   saveCheck,
   savePlant,
   saveSoilAnswer,
@@ -51,6 +51,7 @@ import {
 import { mountHistory } from './history';
 import { nextCare } from './next-care';
 import { mountPhotos } from './photos';
+import { removePlant, share, shareChanges, sharing } from './sync';
 import { gardenLabel, getWeather, mountWeather, refreshWeather, weatherNote } from './weather';
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -233,18 +234,39 @@ async function reread() {
   }
   reading = false;
 }
-const samePhoto = (a: ArrayBuffer | null, b: ArrayBuffer | null) => {
-  if (!a || !b || a.byteLength !== b.byteLength) return a === b;
-  const other = new Uint8Array(b);
-  return new Uint8Array(a).every((byte, i) => byte === other[i]);
-};
 const releasePhoto = (host: Element) => {
   const src = host.querySelector('img')?.src;
   if (src?.startsWith('blob:')) URL.revokeObjectURL(src);
 };
+/** One quiet line in the garden that says whether everything is shared. */
+function drawSharing() {
+  const host = document.getElementById('shared');
+  if (!host) return;
+  const { state, waiting, failed } = sharing();
+  const waits = waiting ? ' ' + (waiting === 1 ? '1 plant has' : waiting + ' plants have') + ' changes waiting.' : '';
+  const names = failed.slice(0, 3).join(', ') + (failed.length > 3 ? ' and ' + (failed.length - 3) + ' more' : '');
+  const text = {
+    starting: plants.length ? '' : 'Looking for your shared garden…',
+    sending: navigator.onLine ? 'Saving to your shared garden…' : 'Changes are saved here and wait for a connection.',
+    saved: 'Saved to your shared garden',
+    // The notice at the top already says the phone is offline.
+    offline: navigator.onLine ? 'Couldn’t reach your shared garden.' + waits : waits.trim(),
+    signin: 'Sign in to update your shared garden.' + waits,
+    limited: 'Sharing continues in a few minutes.' + waits,
+    update: 'Close PlantCare and reopen it online to keep sharing your garden.' + waits,
+    failed: names ? 'Couldn’t share ' + names + '. Still saved on this device.' : 'Couldn’t update your shared garden.' + waits,
+  }[state];
+  const html = escaped(text) + (state === 'signin' ? ' <a class="plain" href="/signin">Sign in</a>' : '');
+  if (host.dataset.html !== html) host.innerHTML = host.dataset.html = html;
+}
+function shared() {
+  drawSharing();
+  void reread();
+}
 async function refresh() {
   notice();
   void reread();
+  void share(shared);
   const task = refreshWeather();
   displayWeather();
   await task;
@@ -376,7 +398,7 @@ function home() {
   const heading =
     '<div class="bar"><h1>My garden</h1>' +
     (plants.length ? '<a class="primary" href="#/add">＋ Add plant</a>' : '') +
-    '</div>';
+    '</div><small id="shared"></small>';
   if (!plants.length) {
     app.innerHTML =
       heading +
@@ -386,6 +408,7 @@ function home() {
       '<a class="primary" href="#/add">＋ Add a plant</a></div></div>' +
       checkLink +
       backupLink;
+    drawSharing();
     showSaved = (saved) => {
       if (!saved.length) return;
       plants = saved;
@@ -401,6 +424,7 @@ function home() {
     checkLink +
     backupLink +
     '<div id="undo" role="status"></div><dialog id="sheet" aria-labelledby="sheetTitle"></dialog>';
+  drawSharing();
   const sections = { water: el('watering'), check_soil: el('checking'), skip: el('settled') };
   const toast = el('undo');
   const sheet = el<HTMLDialogElement>('sheet');
@@ -682,7 +706,7 @@ function add(draft?: Draft, returned = false) {
       : '') +
     (installed()
       ? ''
-      : '<p id="install">Add PlantCare to your Home Screen before you save plants. A browser tab can erase your garden, and plants don’t move to the installed app.</p>') +
+      : '<p id="install">Add PlantCare to your Home Screen to open it like an app. Your plants show there too.</p>') +
     '<div id="photos"></div>' +
     '<form id="create" class="plant-form"><label>Plant name (optional)<input id="name" maxlength="64" autocomplete="off"></label>' +
     '<label>Species<select id="species" required><option value="">Choose a species</option><option value="@photo">Identify from photo</option></select></label><div id="match"></div>' +
@@ -691,7 +715,7 @@ function add(draft?: Draft, returned = false) {
     '<small id="hint" role="status"></small><button id="area" type="button" class="plain" hidden>Set garden location</button>' +
     lastWateredQuestion +
     '<p id="saveError" role="alert"></p><button class="primary" id="save">Save plant</button>' +
-    '<small>Stored on this device. Clearing site data can erase your garden.</small></form>';
+    '<small>Saved on this device and in your shared garden.</small></form>';
   const species = el<HTMLSelectElement>('species');
   const name = el<HTMLInputElement>('name');
   const outside = el<HTMLInputElement>('outside');
@@ -1342,7 +1366,7 @@ function mountRemove(host: HTMLElement, current: () => Plant) {
         escaped(p.name) +
         '?</strong></p><p>' +
         (list ? list[0].toUpperCase() + list.slice(1) + (one ? ' goes' : ' go') + ' too.' : 'Nothing has been recorded for it yet.') +
-        ' Only a backup file can bring it back.</p>' +
+        ' It leaves your shared garden too, on every device. Only a backup file can bring it back.</p>' +
         '<button type="button" class="primary" data-act="remove">Remove plant</button>' +
         '<button type="button" class="plain" data-act="keep">Keep it</button><p class="error" role="alert"></p></div>';
       host.querySelector('p')!.focus({ preventScroll: true });
@@ -1357,7 +1381,7 @@ function mountRemove(host: HTMLElement, current: () => Plant) {
     } else {
       busy = true;
       try {
-        await deletePlant(p.id);
+        await removePlant(p.id);
         if (!host.isConnected) return;
         message = p.name + ' was removed.';
         location.replace('#/');
@@ -1590,7 +1614,7 @@ function diagnose(p?: Plant, draft?: Draft) {
 function backup() {
   document.title = 'Back up or restore · PlantCare';
   app.innerHTML = back() + '<h1>Back up or restore</h1><div id="backup"></div>';
-  cleanup = mountBackup(el('backup'), installed());
+  cleanup = mountBackup(el('backup'));
 }
 async function route() {
   const seq = ++loadId;
@@ -1671,6 +1695,7 @@ async function route() {
 history.scrollRestoration = 'manual';
 window.addEventListener('hashchange', route);
 onOtherTab(() => void reread());
+shareChanges(drawSharing, shared);
 for (const event of ['online', 'offline', 'focus', 'storage']) window.addEventListener(event, refresh);
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden) void refresh();

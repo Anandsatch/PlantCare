@@ -298,6 +298,12 @@ export const onOtherTab = (listen: () => void) => {
   return () => channel().removeEventListener('message', listen);
 };
 
+let onSave = () => {};
+/** Runs after every change made in this tab, except news from the shared garden. */
+export const whenSaved = (listen: () => void) => {
+  onSave = listen;
+};
+
 let writes = 0;
 /** Goes up with every change saved in this tab, so a read that started before one can be told apart. */
 export const writeCount = () => writes;
@@ -305,6 +311,7 @@ export const writeCount = () => writes;
 async function transaction<T>(
   mode: IDBTransactionMode,
   task: (store: IDBObjectStore, result: (value: T) => void, gone: () => void) => void,
+  saved = () => onSave(),
 ): Promise<T> {
   const db = await open();
   try {
@@ -316,6 +323,7 @@ async function transaction<T>(
         if (mode === 'readwrite') {
           writes++;
           channel().postMessage(null);
+          saved();
         }
         resolve(value);
       };
@@ -381,6 +389,36 @@ export const readGarden = () =>
     const req = store.getAll();
     req.onsuccess = () => done(req.result.sort((a: Plant, b: Plant) => a.name.localeCompare(b.name)));
   });
+export const readOne = (id: string) =>
+  transaction<Plant | undefined>('readonly', (store, done) => {
+    const req = store.get(id);
+    req.onsuccess = () => done(req.result);
+  });
+export const samePhoto = (a: ArrayBuffer | null, b: ArrayBuffer | null) => {
+  if (!a || !b || a.byteLength !== b.byteLength) return a === b;
+  const other = new Uint8Array(b);
+  return new Uint8Array(a).every((byte, i) => byte === other[i]);
+};
+const sameSaved = (a: Plant | undefined, b: Plant | undefined) => {
+  const text = (p: Plant) => JSON.stringify({ ...p, photo: null });
+  return a && b ? text(a) === text(b) && samePhoto(a.photo, b.photo) : a === b;
+};
+/** Save news from the shared garden, or remove the plant. False if it is no longer as `expected`. */
+export const replacePlant = (id: string, expected: Plant | undefined, next: Plant | null) =>
+  transaction<boolean>(
+    'readwrite',
+    (store, done) => {
+      const req = store.get(id);
+      req.onsuccess = () => {
+        const unchanged = sameSaved(req.result, expected);
+        done(unchanged);
+        if (!unchanged) return;
+        if (next) store.put(next);
+        else store.delete(id);
+      };
+    },
+    () => {},
+  );
 /** Leaves a plant with this id as it is, because another tab saved the same entry first. */
 export const savePlant = (plant: Plant) =>
   transaction<void>('readwrite', (store) => {

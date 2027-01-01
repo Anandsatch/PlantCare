@@ -26,6 +26,8 @@ async function run() {
     await context.route('**/*', (route) => {
       const { origin, pathname } = new URL(route.request().url());
       if (origin !== base.origin) return route.abort();
+      // signIn answers for the shared garden.
+      if (pathname.startsWith('/api/garden')) return route.fallback();
       if (pathname !== '/api/identify') return route.continue();
       return route.fulfill({
         json: {

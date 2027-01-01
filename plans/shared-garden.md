@@ -1,6 +1,6 @@
 # Shared garden
 
-Status: IN PROGRESS. Approved 2026-12-31. Steps 1 to 3 are built. The app doesn't use the storage yet.
+Status: IN PROGRESS. Approved 2026-12-31. Steps 1 to 4 are built. Step 4 is not released yet. It needs the restore command, backup files from both copies and the live checks below first.
 
 ## Why
 
@@ -16,8 +16,8 @@ Plants live in the browser's storage. An iPhone keeps Safari's storage apart fro
 - One quiet line in the garden says where things stand:
 
       Saved to your shared garden
-      3 changes waiting · You're offline
-      Sign in to update your shared garden    [Sign in]
+      3 plants have changes waiting.
+      Sign in to update your shared garden.    [Sign in]
 
 - "Remove plant" on the plant page, with a confirmation.
 - Backup files stay. The backup page no longer says plants are saved only on this device.
@@ -87,11 +87,11 @@ Two waterings less than a minute apart become one, keeping the earlier. Two entr
 
 **Lost replies.** The server may have saved a change even though the device never heard back. If the owner then undoes it, the server's copy looks like news from the other device, and the change would return. So `plantcare-sync` also keeps each version sent since the last shared one, until the server confirms. When it still can't tell an undo on the other device from a message that never arrived, it keeps the entry. An undo may then have to be repeated, but no history is lost.
 
-**Order of saving.** Save the combined plant on the device first, then the server's version as the last shared one, then send. The other way round, an app that stops in between would treat the other device's new entries as removed here. One small gap remains: if the app stops between the two saves and the owner then undoes an entry that just arrived, that entry comes back once. Nothing is lost.
+**Order of saving.** Save the combined plant on the device first, then the server's version as the last shared one, then send. The other way round, an app that stops in between would treat the other device's new entries as removed here. One small gap remains: if the app stops between the two saves and an entry that just arrived is undone on either device before the next try, that entry comes back once. Nothing is lost.
 
 **First connection.** There is no last shared version, so keep everything from both sides. If the same plant exists in both, for example from a backup file, combine its history and keep the server's name and photo. The same real plant added by hand in both places has two IDs and will appear twice. The app cannot safely guess, so the owner removes one. The app has no way to remove a plant today, so that comes first.
 
-A plant the server lists as removed stays removed, even if a device still has an old copy. The server keeps its last data for 30 days, and the device adds anything only it had by saving the plant and then removing it again, so it can be brought back. A device that already knew about the removal is different: a plant put back there, for example from a backup file, returns to the shared garden.
+A plant the server lists as removed stays removed, even if a device still has an old copy. The server keeps its last data for 30 days, and the device adds anything only it had by saving the plant and then removing it again, so it can be brought back. A device that already knew about the removal is different: a plant put back there, for example from a backup file, returns to the shared garden. Restoring a backup file notes the same, so it also works on a device that has never connected.
 
 **Writes during an update.** Read the plant again in the same transaction that saves the combined version. If it changed meanwhile, combine again. Only one tab updates at a time, using a Web Lock.
 
